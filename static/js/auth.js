@@ -39,6 +39,10 @@ window.AuctionAuth = {
     return !!(this.me && this.me.is_admin);
   },
 
+  canAccessAsk() {
+    return !!(this.me && this.me.can_access_ask);
+  },
+
   async logout() {
     await this.api("/api/logout", { method: "POST", body: "{}" });
     location.href = "/login";
@@ -47,6 +51,7 @@ window.AuctionAuth = {
   applyWriterLocks(root = document) {
     const writable = this.canWrite();
     const admin = this.isAdmin();
+    const askOk = this.canAccessAsk();
     root.querySelectorAll("[data-writer-only]").forEach((el) => {
       if (writable) {
         el.classList.remove("is-locked");
@@ -72,6 +77,9 @@ window.AuctionAuth = {
       } else {
         el.style.display = "none";
       }
+    });
+    root.querySelectorAll("[data-ask-only]").forEach((el) => {
+      el.style.display = askOk ? "" : "none";
     });
   },
 };

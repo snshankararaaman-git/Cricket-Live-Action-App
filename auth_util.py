@@ -13,6 +13,8 @@ from werkzeug.security import check_password_hash, generate_password_hash
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 ROLES = ("viewer", "writer", "admin")
 WRITE_ROLES = frozenset({"writer", "admin"})
+# ASK Captain Desk is private to this account only
+ASK_DESK_EMAIL = "snshankararaaman@gmail.com"
 
 
 def normalize_email(email: str) -> str:
@@ -71,6 +73,11 @@ def is_admin(user: dict | None = None) -> bool:
     return bool(u and u.get("role") == "admin")
 
 
+def can_access_ask(user: dict | None = None) -> bool:
+    u = current_user() if user is None else user
+    return bool(u and normalize_email(u.get("email") or "") == ASK_DESK_EMAIL)
+
+
 def _wants_json() -> bool:
     if request.path.startswith("/api/"):
         return True
@@ -123,6 +130,30 @@ def require_admin(view: Callable):
         if not is_admin(user):
             if _wants_json():
                 return jsonify({"error": "Admin only", "code": "forbidden"}), 403
+            return redirect(url_for("index"))
+        return view(*args, **kwargs)
+
+    return wrapped
+
+
+def require_ask_desk(view: Callable):
+    """Restrict ASK desk page/APIs to ASK_DESK_EMAIL only."""
+
+    @functools.wraps(view)
+    def wrapped(*args, **kwargs):
+        user = current_user()
+        if not user:
+            if _wants_json():
+                return jsonify({"error": "Login required", "code": "auth_required"}), 401
+            return redirect(url_for("login", next=request.path))
+        if not can_access_ask(user):
+            if _wants_json():
+                return jsonify(
+                    {
+                        "error": "ASK Desk is private to the ASK captain account",
+                        "code": "forbidden",
+                    }
+                ), 403
             return redirect(url_for("index"))
         return view(*args, **kwargs)
 

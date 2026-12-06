@@ -13,6 +13,7 @@ from flask import Flask, jsonify, redirect, render_template, request, url_for
 from flask_cors import CORS
 
 from auth_util import (
+    can_access_ask,
     can_write,
     current_user,
     hash_password,
@@ -22,6 +23,7 @@ from auth_util import (
     make_temp_password,
     normalize_email,
     require_admin,
+    require_ask_desk,
     require_login,
     require_writer,
     valid_email,
@@ -833,6 +835,18 @@ def access_gate():
             return jsonify({"error": "Login required", "code": "auth_required"}), 401
         return redirect(url_for("login", next=request.path))
 
+    # ASK Desk page + APIs: only snshankararaaman@gmail.com
+    if request.path == "/ask" or request.path.startswith("/api/ask"):
+        if not can_access_ask(user):
+            if request.path.startswith("/api/"):
+                return jsonify(
+                    {
+                        "error": "ASK Desk is private to the ASK captain account",
+                        "code": "forbidden",
+                    }
+                ), 403
+            return redirect(url_for("index"))
+
     # Writes: auction + user admin = admin; other API writes = writer/admin
     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
         if request.endpoint == "api_logout":
@@ -881,9 +895,9 @@ def index():
 
 
 @app.route("/ask")
-@require_login
+@require_ask_desk
 def ask_desk():
-    """Agra Super Kings captain strategy cockpit (Viswesh)."""
+    """Agra Super Kings captain strategy cockpit — private account only."""
     return render_template("ask.html")
 
 
@@ -898,6 +912,7 @@ def api_me():
             "user": user,
             "can_write": can_write(user),
             "is_admin": is_admin(user),
+            "can_access_ask": can_access_ask(user),
         }
     )
 
@@ -919,17 +934,19 @@ def api_login():
         return jsonify({"error": "Invalid email or password"}), 401
 
     login_user(row)
+    user_payload = {
+        "id": row["id"],
+        "email": row["email"],
+        "name": row["name"],
+        "role": row["role"],
+    }
     return jsonify(
         {
             "ok": True,
-            "user": {
-                "id": row["id"],
-                "email": row["email"],
-                "name": row["name"],
-                "role": row["role"],
-            },
+            "user": user_payload,
             "can_write": row["role"] in ("writer", "admin"),
             "is_admin": row["role"] == "admin",
+            "can_access_ask": can_access_ask(user_payload),
         }
     )
 
@@ -2130,6 +2147,7 @@ def ask_live_analysis(conn) -> dict:
 
 
 @app.route("/api/ask/briefing")
+@require_ask_desk
 def api_ask_briefing():
     conn = get_db()
     data = ask_live_analysis(conn)
@@ -2139,6 +2157,7 @@ def api_ask_briefing():
 
 
 @app.route("/api/ask/wishlist", methods=["GET"])
+@require_ask_desk
 def api_ask_wishlist_get():
     conn = get_db()
     rows = conn.execute(
@@ -2180,6 +2199,7 @@ def _ensure_wishlist_tier(conn) -> None:
 
 
 @app.route("/api/ask/wishlist", methods=["POST"])
+@require_ask_desk
 def api_ask_wishlist_add():
     data = request.get_json(force=True)
     player_id = data.get("player_id")
@@ -2253,6 +2273,7 @@ def api_ask_wishlist_add():
 
 
 @app.route("/api/ask/wishlist/<int:wishlist_id>", methods=["PUT"])
+@require_ask_desk
 def api_ask_wishlist_update(wishlist_id):
     data = request.get_json(force=True)
     conn = get_db()
@@ -2304,6 +2325,7 @@ def api_ask_wishlist_update(wishlist_id):
 
 
 @app.route("/api/ask/wishlist/<int:wishlist_id>", methods=["DELETE"])
+@require_ask_desk
 def api_ask_wishlist_delete(wishlist_id):
     conn = get_db()
     conn.execute("DELETE FROM ask_wishlist WHERE id = ?", (wishlist_id,))
