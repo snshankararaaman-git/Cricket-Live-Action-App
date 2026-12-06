@@ -294,3 +294,204 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* —— War room upgrades —— */
+.war-grid {
+  display: grid;
+  grid-template-columns: 1.4fr 0.9fr;
+  gap: 1rem;
+  margin-bottom: 1rem;
+  align-items: start;
+}
+
+.focus-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-bottom: 1rem;
+  align-items: center;
+}
+
+.focus-chip {
+  font-size: 0.82rem;
+  padding: 0.45rem 0.75rem;
+  border-radius: 8px;
+  background: var(--navy-700);
+  border: 1px solid var(--line);
+}
+
+.focus-chip b {
+  font-family: var(--mono);
+  margin-right: 0.25rem;
+}
+
+.focus-chip.high { border-color: rgba(255, 82, 82, 0.45); color: #ff8a80; }
+.focus-chip.mid { border-color: rgba(255, 213, 79, 0.45); color: var(--ask-accent); }
+.focus-chip.low { border-color: rgba(100, 181, 246, 0.45); color: #64b5f6; }
+.focus-chip.tip { flex: 1; min-width: 220px; color: var(--muted); }
+
+.tier-tabs {
+  display: flex;
+  gap: 0.4rem;
+  margin-bottom: 0.85rem;
+  flex-wrap: wrap;
+}
+
+.tier-tab {
+  appearance: none;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 0.35rem 0.7rem;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.tier-tab.active {
+  background: rgba(255, 213, 79, 0.15);
+  color: var(--ask-accent);
+  border-color: rgba(255, 213, 79, 0.45);
+}
+
+.tier-pill {
+  display: inline-block;
+  font-size: 0.65rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 0.15rem 0.45rem;
+  border-radius: 4px;
+  margin-bottom: 0.25rem;
+}
+
+.tier-pill.high { background: rgba(255, 82, 82, 0.2); color: #ff8a80; }
+.tier-pill.mid { background: rgba(255, 213, 79, 0.18); color: var(--ask-accent); }
+.tier-pill.low { background: rgba(100, 181, 246, 0.18); color: #64b5f6; }
+
+.target-card.tier-high { border-left-color: #ff5252; }
+.target-card.tier-mid { border-left-color: var(--ask-accent); }
+.target-card.tier-low { border-left-color: #64b5f6; }
+.target-card.TRAP { border-left-color: #ff9800; }
+
+.action-badge.TRAP {
+  background: rgba(255, 152, 0, 0.18);
+  color: #ffb74d;
+}
+
+.bid-plan-row {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 0.45rem;
+  margin: 0.75rem 0 0.35rem;
+}
+
+.bid-plan-row span {
+  background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.45rem 0.5rem;
+  text-align: center;
+}
+
+.bid-plan-row em {
+  display: block;
+  font-style: normal;
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+
+.bid-plan-row b {
+  font-family: var(--mono);
+  font-size: 1rem;
+  color: var(--ask-accent);
+}
+
+.bid-plan-row.compact b { font-size: 0.9rem; }
+
+.trap-callout {
+  margin-top: 0.55rem;
+  padding: 0.5rem 0.7rem;
+  border-radius: 8px;
+  background: rgba(255, 152, 0, 0.1);
+  border: 1px solid rgba(255, 152, 0, 0.35);
+  color: #ffcc80;
+  font-size: 0.85rem;
+}
+
+.trap-card {
+  padding: 0.7rem 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.trap-card:last-child { border-bottom: none; }
+
+.trap-card h4 {
+  margin: 0 0 0.25rem;
+  font-size: 0.92rem;
+  color: var(--ask-accent);
+}
+
+.trap-move {
+  margin: 0 0 0.2rem;
+  font-size: 0.88rem;
+}
+
+.trap-why {
+  margin: 0;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+
+.opp-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+}
+
+.opp-stats div {
+  background: rgba(0, 0, 0, 0.22);
+  border-radius: 8px;
+  padding: 0.45rem 0.5rem;
+}
+
+.opp-stats em {
+  display: block;
+  font-style: normal;
+  font-size: 0.65rem;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+.opp-stats b { font-size: 0.95rem; }
+
+.opp-weak {
+  margin-top: 0.65rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.side-sub {
+  margin: 0.85rem 0 0.4rem;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.add-target-row {
+  grid-template-columns: 1.3fr 0.7fr 0.7fr 1fr auto;
+}
+
+@media (max-width: 1100px) {
+  .war-grid { grid-template-columns: 1fr; }
+  .bid-plan-row { grid-template-columns: repeat(2, 1fr); }
+}
+
+@media (max-width: 640px) {
+  .opp-stats { grid-template-columns: repeat(2, 1fr); }
+  .add-target-row { grid-template-columns: 1fr; }
+}

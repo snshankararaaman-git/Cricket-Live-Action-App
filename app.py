@@ -151,6 +151,7 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             player_id INTEGER NOT NULL UNIQUE,
             want_level INTEGER NOT NULL DEFAULT 5,
+            tier TEXT NOT NULL DEFAULT 'mid',
             max_bid REAL,
             notes TEXT,
             created_at TEXT NOT NULL,
@@ -260,8 +261,192 @@ def init_db():
             )
             conn.commit()
 
+    # Migrate older DBs that lack wishlist.tier
+    cols = {
+        r[1]
+        for r in conn.execute("PRAGMA table_info(ask_wishlist)").fetchall()
+    }
+    if cols and "tier" not in cols:
+        conn.execute(
+            "ALTER TABLE ask_wishlist ADD COLUMN tier TEXT NOT NULL DEFAULT 'mid'"
+        )
+        conn.execute(
+            """
+            UPDATE ask_wishlist SET tier = CASE
+              WHEN want_level >= 8 THEN 'high'
+              WHEN want_level >= 5 THEN 'mid'
+              ELSE 'low'
+            END
+            """
+        )
+        conn.commit()
+
     _ensure_bootstrap_admin(conn)
     conn.close()
+
+
+def _tier_from_want(want: int) -> str:
+    if want >= 8:
+        return "high"
+    if want >= 5:
+        return "mid"
+    return "low"
+
+
+def _want_from_tier(tier: str) -> int:
+    return {"high": 9, "mid": 6, "low": 3}.get((tier or "mid").lower(), 6)
+
+
+def _normalize_tier(tier: str | None, want_level: int | None = None) -> str:
+    t = (tier or "").strip().lower()
+    if t in ("high", "mid", "low"):
+        return t
+    if want_level is not None:
+        return _tier_from_want(int(want_level))
+    return "mid"
+
+
+def _bid_plan(player: dict, effective_max: float, tier: str, ask: dict) -> dict:
+    """Recommended open / sweet / stretch / hard-stop bids for a target."""
+    base = float(player.get("base_price") or 0.5)
+    quality = (float(player.get("batting") or 0) + float(player.get("bowling") or 0)) / 2
+    hard = max(base, float(effective_max))
+
+    if tier == "high":
+        sweet = min(hard, round(base + max(1.0, quality * 0.35), 1))
+        stretch = hard
+        open_bid = base
+    elif tier == "mid":
+        sweet = min(hard, round(base + max(0.5, quality * 0.2), 1))
+        stretch = min(hard, round(sweet + 1.0, 1))
+        open_bid = base
+    else:
+        sweet = min(hard, base)
+        stretch = min(hard, round(base + 0.5, 1))
+        open_bid = base
+
+    # Don't recommend above avg runway when not high priority
+    avg = (
+        ask["remaining_budget"] / ask["slots_remaining"]
+        if ask.get("slots_remaining")
+        else hard
+    )
+    if tier != "high" and stretch > avg * 1.4:
+        stretch = round(min(stretch, avg * 1.4), 1)
+        sweet = min(sweet, stretch)
+
+    return {
+        "open": round(open_bid, 1),
+        "sweet": round(max(open_bid, sweet), 1),
+        "stretch": round(max(sweet, stretch), 1),
+        "hard_stop": round(hard, 1),
+        "avg_slot_budget": round(avg, 2) if ask.get("slots_remaining") else 0,
+    }
+
+
+def _trap_playbook(ask: dict, nk: dict, needs: dict, nk_needs: dict, live_player=None) -> list:
+    """How ASK can force NK to overspend / make mistakes."""
+    plays = []
+    nk_avg = (
+        round(nk["remaining_budget"] / nk["slots_remaining"], 2)
+        if nk.get("slots_remaining")
+        else 0
+    )
+    ask_avg = (
+        round(ask["remaining_budget"] / ask["slots_remaining"], 2)
+        if ask.get("slots_remaining")
+        else 0
+    )
+
+    if nk_needs.get("batting", 0) >= 2:
+        plays.append(
+            {
+                "title": "Batting trap",
+                "move": "When a mid batter NK needs comes up, bump 1–2 steps then STOP.",
+                "why": "Force NK to pay up for batting depth while you save for HIGH targets.",
+            }
+        )
+    if nk_needs.get("bowling", 0) >= 2:
+        plays.append(
+            {
+                "title": "Bowling trap",
+                "move": "Contest a bowler they need with short bumps, then exit under your stretch.",
+                "why": "Drain NK bowling budget so later pacers/spinners come cheaper for ASK.",
+            }
+        )
+    if nk_needs.get("allrounder", 0) >= 1.5:
+        plays.append(
+            {
+                "title": "All-rounder squeeze",
+                "move": "Let NK fight hard for ARs they panic-buy; only FIGHT your HIGH ARs.",
+                "why": "ARs inflate fast — make them overpay while you lock role specialists.",
+            }
+        )
+    if nk.get("remaining_budget", 0) > ask.get("remaining_budget", 0) + 10:
+        plays.append(
+            {
+                "title": "Budget bleed",
+                "move": "Avoid ego wars. Win value; make NK spend their surplus on vanity picks.",
+                "why": f"NK has more cash left ({nk['remaining_budget']} vs your {ask['remaining_budget']}).",
+            }
+        )
+    elif ask.get("remaining_budget", 0) >= nk.get("remaining_budget", 0):
+        plays.append(
+            {
+                "title": "Cash pressure",
+                "move": "You can stretch slightly more than NK on true HIGH targets — use it once, not often.",
+                "why": "You hold equal/better runway — punish only must-have names.",
+            }
+        )
+
+    if nk_avg and ask_avg and nk_avg < 2:
+        plays.append(
+            {
+                "title": "NK is broke per slot",
+                "move": "Stop trapping — just buy your HIGH list at sweet price. They can’t chase.",
+                "why": f"NK avg/slot ~{nk_avg} pts — competition drops.",
+            }
+        )
+
+    if live_player:
+        cat = live_player.get("category")
+        if cat == "Batter" and nk_needs.get("batting", 0) >= 2 and needs.get("batting", 0) < 2:
+            plays.insert(
+                0,
+                {
+                    "title": "LIVE trap now",
+                    "move": f"Bump {live_player.get('name')} once or twice, then pass — make NK finish the buy.",
+                    "why": "You don’t need batting as badly as NK does right now.",
+                },
+            )
+        elif cat == "Bowler" and nk_needs.get("bowling", 0) >= 2 and needs.get("bowling", 0) < 2:
+            plays.insert(
+                0,
+                {
+                    "title": "LIVE trap now",
+                    "move": f"Short contest on {live_player.get('name')}, exit before stretch — tax NK bowling purse.",
+                    "why": "NK bowling gap is bigger than yours.",
+                },
+            )
+        elif needs.get("batting", 0) >= 2 and cat == "Batter":
+            plays.insert(
+                0,
+                {
+                    "title": "LIVE focus — your need",
+                    "move": "This fills YOUR gap — bid to sweet; stretch only if HIGH tier.",
+                    "why": "Don’t trap yourself out of a player you actually need.",
+                },
+            )
+
+    if not plays:
+        plays.append(
+            {
+                "title": "Stay disciplined",
+                "move": "Only FIGHT HIGH tier. Use MID for value. LOW only if under sweet price.",
+                "why": "No clear NK panic signal yet — protect runway.",
+            }
+        )
+    return plays[:5]
 
 
 def _bootstrap_config() -> dict:
@@ -1370,6 +1555,7 @@ def ask_live_analysis(conn) -> dict:
             ).fetchone()
         )
 
+    nk_needs = squad_needs(nk)
     wishlist_rows = conn.execute(
         """
         SELECT w.*, p.name, p.category, p.primary_role, p.secondary_role,
@@ -1377,7 +1563,10 @@ def ask_live_analysis(conn) -> dict:
                p.status, p.team_id, p.sold_price, p.is_captain
         FROM ask_wishlist w
         JOIN players p ON p.id = w.player_id
-        ORDER BY w.want_level DESC, p.priority DESC, p.name
+        ORDER BY
+          CASE COALESCE(w.tier, 'mid')
+            WHEN 'high' THEN 1 WHEN 'mid' THEN 2 ELSE 3 END,
+          w.want_level DESC, p.priority DESC, p.name
         """
     ).fetchall()
 
@@ -1400,14 +1589,17 @@ def ask_live_analysis(conn) -> dict:
             "sold_price": w["sold_price"],
             "is_captain": w["is_captain"],
         }
+        tier = _normalize_tier(w.get("tier"), w.get("want_level"))
         hard_cap = _hard_cap(ask["remaining_budget"], ask["slots_remaining"])
         personal_max = w["max_bid"] if w["max_bid"] is not None else None
         effective_max = hard_cap
         if personal_max is not None:
             effective_max = min(hard_cap, float(personal_max))
+        bid_plan = _bid_plan(player, effective_max, tier, ask)
 
         action = "WATCH"
         reasons = []
+        trap_hint = None
         if player["status"] == "sold":
             if player["team_id"] == "ask":
                 action = "SECURED"
@@ -1431,7 +1623,6 @@ def ask_live_analysis(conn) -> dict:
             action = "PASS"
             reasons.append("Budget runway / max bid too low for base price")
         else:
-            # Fit vs squad needs
             cat = player["category"]
             fit = 0.0
             if cat == "Batter":
@@ -1449,40 +1640,42 @@ def ask_live_analysis(conn) -> dict:
                 fit = needs["budget_pressure"]
                 reasons.append("Budget-friendly squad filler")
 
-            # Opponent may also want this role
-            nk_needs = squad_needs(nk)
             contest = 0.0
             if cat == "Batter" and nk_needs["batting"] >= 2:
                 contest = 1.5
                 reasons.append("NK also needs batting — expect competition")
+                if tier != "high" and needs["batting"] < nk_needs["batting"]:
+                    trap_hint = "TRAP option: bump 1–2 times then exit — make NK overpay"
             elif cat == "Bowler" and nk_needs["bowling"] >= 2:
                 contest = 1.5
                 reasons.append("NK also needs bowling — expect competition")
+                if tier != "high" and needs["bowling"] < nk_needs["bowling"]:
+                    trap_hint = "TRAP option: short contest then stop — tax NK bowling purse"
             elif cat == "All-rounder" and nk_needs["allrounder"] >= 1:
                 contest = 1.2
                 reasons.append("NK may chase all-rounders too")
 
-            want = w["want_level"]
-            if want >= 8 and fit >= 1:
+            if tier == "high":
                 action = "FIGHT"
-                reasons.append("High want + strong squad fit — bid up to max")
-            elif want >= 7:
+                reasons.append("HIGH target — bid to sweet, stretch only if must-have")
+            elif tier == "mid" and (fit >= 1.5 or contest >= 1.5):
                 action = "FIGHT"
-                reasons.append("Priority target — compete within max bid")
-            elif want >= 5 and fit >= 1.5:
-                action = "FIGHT"
-                reasons.append("Solid fit for current ASK gaps")
-            elif contest >= 1.5 and want >= 6:
-                action = "FIGHT"
-                reasons.append("Compete early before NK drives price up")
+                reasons.append("MID + good fit/contest — stay at/under stretch")
+            elif tier == "mid":
+                action = "WATCH"
+                reasons.append("MID — take only at sweet price or better")
             else:
                 action = "WATCH"
-                reasons.append("Track price — jump only if value stays under max")
+                reasons.append("LOW — value snipe only near base/open")
+                if contest >= 1.5:
+                    action = "TRAP"
+                    reasons.append("LOW + NK needs them — perfect trap bait")
+                    trap_hint = trap_hint or "Bump once, then PASS — force NK to finish"
 
-            if needs["budget_pressure"] >= 2 and player["base_price"] > 2:
-                if action == "FIGHT" and want < 8:
+            if needs["budget_pressure"] >= 2 and player["base_price"] > 2 and tier != "high":
+                if action == "FIGHT":
                     action = "WATCH"
-                    reasons.append("Budget tight — only stretch for elite targets")
+                    reasons.append("Budget tight — only stretch for HIGH tier")
 
         is_live = bool(
             current_player
@@ -1496,38 +1689,58 @@ def ask_live_analysis(conn) -> dict:
             leading = auction.get("bidding_team")
             if action in ("LOST", "SECURED", "GONE", "PASS"):
                 live_advice = "Do not bid"
-            elif bid > effective_max:
-                live_advice = f"STOP — bid {bid} exceeds your max {effective_max}"
+            elif bid > bid_plan["hard_stop"]:
+                live_advice = f"STOP — past hard stop {bid_plan['hard_stop']}"
                 action = "PASS"
-            elif leading == "ask":
-                live_advice = f"You lead at {bid} pts — hold unless NK overbids under {effective_max}"
-            elif leading == "nk":
-                if bid + 0.5 <= effective_max:
+            elif action == "TRAP":
+                if leading == "ask" and bid >= bid_plan["sweet"]:
+                    live_advice = "You baited enough — PASS next and let NK take them"
+                    action = "PASS"
+                elif leading == "nk":
                     live_advice = (
-                        f"NK leads at {bid} — counter up to {effective_max} "
-                        f"(next step ~{bid + 0.5})"
+                        f"One more bump to ~{min(bid + 0.5, bid_plan['stretch'])} then EXIT"
                     )
+                else:
+                    live_advice = f"Open trap at {bid_plan['open']} — exit by {bid_plan['sweet']}"
+            elif leading == "ask":
+                if bid <= bid_plan["sweet"]:
+                    live_advice = f"You lead at {bid} (in sweet zone) — hold"
+                elif bid <= bid_plan["stretch"]:
+                    live_advice = f"You lead at {bid} (stretch zone) — hold; don't chase further"
+                else:
+                    live_advice = "Above stretch — risky; hope it sticks or walk next time"
+            elif leading == "nk":
+                nxt = bid + 0.5
+                if nxt <= bid_plan["sweet"]:
+                    live_advice = f"Counter to {nxt} (still sweet)"
                     if action == "WATCH":
                         action = "FIGHT"
+                elif nxt <= bid_plan["stretch"] and tier == "high":
+                    live_advice = f"HIGH only — stretch counter to {nxt}"
+                    action = "FIGHT"
                 else:
-                    live_advice = f"Let NK have them — next bid would breach max {effective_max}"
+                    live_advice = f"Let NK have them — next bid leaves sweet/stretch"
                     action = "PASS"
             else:
                 live_advice = (
-                    f"Open at base {player['base_price']} — ceiling {effective_max} pts"
+                    f"Open {bid_plan['open']} · sweet {bid_plan['sweet']} · "
+                    f"stretch {bid_plan['stretch']} · stop {bid_plan['hard_stop']}"
                 )
 
         targets.append(
             {
                 "wishlist_id": w["id"],
                 "want_level": w["want_level"],
+                "tier": tier,
                 "max_bid": personal_max,
                 "notes": w["notes"],
                 "player": player,
                 "hard_cap": hard_cap,
                 "effective_max": effective_max,
+                "bid_plan": bid_plan,
                 "action": action,
                 "reasons": reasons,
+                "trap_hint": trap_hint,
                 "is_live": is_live,
                 "live_advice": live_advice,
             }
@@ -1553,34 +1766,51 @@ def ask_live_analysis(conn) -> dict:
             live_brief = {
                 "player": current_player,
                 "on_wishlist": True,
+                "tier": on_list["tier"],
                 "action": on_list["action"],
                 "advice": on_list["live_advice"],
+                "trap_hint": on_list.get("trap_hint"),
+                "bid_plan": on_list["bid_plan"],
                 "effective_max": on_list["effective_max"],
                 "current_bid": bid,
                 "leading": auction.get("bidding_team"),
             }
         else:
-            # Quick fit for non-wishlist live player
             cat = current_player["category"]
             fit_note = []
+            plan = _bid_plan(current_player, hard_cap, "mid", ask)
+            action = "WATCH"
+            trap_hint = None
             if cat == "Batter" and needs["batting"] >= 2:
                 fit_note.append("ASK still needs batting")
             if cat == "Bowler" and needs["bowling"] >= 2:
                 fit_note.append("ASK still needs bowling")
             if cat == "All-rounder":
                 fit_note.append("All-rounder can patch dual gaps")
-            action = "WATCH"
+            if (
+                cat == "Batter"
+                and nk_needs["batting"] >= 2
+                and needs["batting"] < nk_needs["batting"]
+            ):
+                action = "TRAP"
+                trap_hint = "Not your priority — bait NK then exit"
+                fit_note.append("NK needs this more than you")
             if current_player["base_price"] > ask["remaining_budget"] or hard_cap < current_player["base_price"]:
                 action = "PASS"
                 fit_note.append("Not affordable within runway")
-            elif fit_note and bid <= hard_cap:
+            elif fit_note and bid <= hard_cap and action != "TRAP":
                 action = "WATCH"
-                fit_note.append(f"Optional — ceiling {hard_cap} pts")
+                fit_note.append(
+                    f"Optional — sweet {plan['sweet']} · stop {plan['hard_stop']}"
+                )
             live_brief = {
                 "player": current_player,
                 "on_wishlist": False,
+                "tier": None,
                 "action": action,
                 "advice": "; ".join(fit_note) if fit_note else "Not on your list — only bid if clear value",
+                "trap_hint": trap_hint,
+                "bid_plan": plan,
                 "effective_max": hard_cap,
                 "current_bid": bid,
                 "leading": auction.get("bidding_team"),
@@ -1591,19 +1821,74 @@ def ask_live_analysis(conn) -> dict:
         if ask["slots_remaining"]
         else 0
     )
+    nk_avg = (
+        round(nk["remaining_budget"] / nk["slots_remaining"], 2)
+        if nk["slots_remaining"]
+        else 0
+    )
+
+    traps = _trap_playbook(ask, nk, needs, nk_needs, current_player)
+    focus = {
+        "high": [t for t in targets if t["tier"] == "high" and t["player"]["status"] == "available"],
+        "mid": [t for t in targets if t["tier"] == "mid" and t["player"]["status"] == "available"],
+        "low": [t for t in targets if t["tier"] == "low" and t["player"]["status"] == "available"],
+    }
+    next_pick = None
+    for bucket in ("high", "mid", "low"):
+        if focus[bucket]:
+            next_pick = focus[bucket][0]
+            break
+
+    opponent_intel = {
+        "name": nk["name"],
+        "captain": nk["captain"],
+        "remaining_budget": nk["remaining_budget"],
+        "slots_remaining": nk["slots_remaining"],
+        "avg_per_slot": nk_avg,
+        "batting_strength": nk["batting_strength"],
+        "bowling_strength": nk["bowling_strength"],
+        "allrounder_count": nk["allrounder_count"],
+        "needs": nk_needs,
+        "players": nk["players"],
+        "weak_side": (
+            "bowling"
+            if nk["bowling_strength"] < nk["batting_strength"] - 3
+            else "batting"
+            if nk["batting_strength"] < nk["bowling_strength"] - 3
+            else "balanced"
+        ),
+        "pressure": (
+            "high"
+            if nk_avg and nk_avg < 2
+            else "medium"
+            if nk_needs["batting"] >= 2 or nk_needs["bowling"] >= 2
+            else "low"
+        ),
+    }
 
     return {
         "ask": ask,
         "nk": nk,
         "needs": needs,
-        "nk_needs": squad_needs(nk),
+        "nk_needs": nk_needs,
         "budget_plan": {
             "remaining": ask["remaining_budget"],
             "slots_remaining": ask["slots_remaining"],
             "avg_per_slot": avg_left,
             "hard_cap_next": _hard_cap(ask["remaining_budget"], ask["slots_remaining"]),
+            "recommended_next_spend": (
+                next_pick["bid_plan"]["sweet"] if next_pick else avg_left
+            ),
         },
         "targets": targets,
+        "focus": {
+            "high_count": len(focus["high"]),
+            "mid_count": len(focus["mid"]),
+            "low_count": len(focus["low"]),
+            "next_pick": next_pick,
+        },
+        "opponent_intel": opponent_intel,
+        "trap_playbook": traps,
         "engine_picks": engine,
         "live_brief": live_brief,
         "auction": auction,
@@ -1641,8 +1926,15 @@ def api_ask_wishlist_add():
     player_id = data.get("player_id")
     if not player_id:
         return jsonify({"error": "player_id required"}), 400
-    want_level = int(data.get("want_level", 5))
-    want_level = max(1, min(10, want_level))
+
+    tier = _normalize_tier(data.get("tier"), data.get("want_level"))
+    if data.get("want_level") is not None:
+        want_level = max(1, min(10, int(data.get("want_level"))))
+        if not data.get("tier"):
+            tier = _tier_from_want(want_level)
+    else:
+        want_level = _want_from_tier(tier)
+
     max_bid = data.get("max_bid")
     max_bid = float(max_bid) if max_bid not in (None, "") else None
     notes = (data.get("notes") or "").strip() or None
@@ -1664,20 +1956,20 @@ def api_ask_wishlist_add():
     if existing:
         conn.execute(
             """
-            UPDATE ask_wishlist SET want_level = ?, max_bid = ?, notes = ?
+            UPDATE ask_wishlist SET want_level = ?, tier = ?, max_bid = ?, notes = ?
             WHERE player_id = ?
             """,
-            (want_level, max_bid, notes, player_id),
+            (want_level, tier, max_bid, notes, player_id),
         )
         conn.commit()
         wid = existing["id"]
     else:
         cur = conn.execute(
             """
-            INSERT INTO ask_wishlist (player_id, want_level, max_bid, notes, created_at)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO ask_wishlist (player_id, want_level, tier, max_bid, notes, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (player_id, want_level, max_bid, notes, _now()),
+            (player_id, want_level, tier, max_bid, notes, _now()),
         )
         conn.commit()
         wid = cur.lastrowid
@@ -1707,21 +1999,29 @@ def api_ask_wishlist_update(wishlist_id):
         conn.close()
         return jsonify({"error": "Not on wishlist"}), 404
 
-    want_level = data.get("want_level")
-    max_bid = data.get("max_bid")
-    notes = data.get("notes")
-
     fields = []
     values = []
-    if want_level is not None:
+    if "tier" in data and data["tier"]:
+        tier = _normalize_tier(data["tier"])
+        fields.append("tier = ?")
+        values.append(tier)
+        if "want_level" not in data:
+            fields.append("want_level = ?")
+            values.append(_want_from_tier(tier))
+    if "want_level" in data and data["want_level"] is not None:
+        want_level = max(1, min(10, int(data["want_level"])))
         fields.append("want_level = ?")
-        values.append(max(1, min(10, int(want_level))))
+        values.append(want_level)
+        if "tier" not in data:
+            fields.append("tier = ?")
+            values.append(_tier_from_want(want_level))
     if "max_bid" in data:
+        max_bid = data.get("max_bid")
         fields.append("max_bid = ?")
         values.append(float(max_bid) if max_bid not in (None, "") else None)
     if "notes" in data:
         fields.append("notes = ?")
-        values.append((notes or "").strip() or None)
+        values.append((data.get("notes") or "").strip() or None)
 
     if not fields:
         conn.close()

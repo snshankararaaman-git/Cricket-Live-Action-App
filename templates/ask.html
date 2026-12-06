@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ASK Captain Desk — Viswesh</title>
+  <title>ASK Captain Desk — War Room</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
@@ -21,8 +21,8 @@
         <span class="brand-ball ask-ball"></span>
       </div>
       <div>
-        <h1 class="brand-title ask-title">ASK CAPTAIN DESK</h1>
-        <p class="brand-sub">Viswesh · Agra Super Kings · Live auction intel</p>
+        <h1 class="brand-title ask-title">ASK WAR ROOM</h1>
+        <p class="brand-sub">Agra Super Kings · live focus · traps · bid plan</p>
       </div>
     </div>
     <div class="ask-live-pill" id="headerLive">Syncing…</div>
@@ -35,80 +35,97 @@
   </header>
 
   <main class="main ask-main">
-    <!-- Live alert -->
     <section class="live-alert panel hidden" id="liveAlert"></section>
 
-    <!-- Budget + gaps -->
     <section class="ask-stats">
       <article class="panel ask-stat-card">
         <span class="stat-label">ASK Budget Left</span>
         <strong class="stat-value mono accent-gold" id="askRem">—</strong>
-        <span class="stat-foot" id="askSlots">— slots</span>
+        <span class="stat-foot" id="askSlots">—</span>
       </article>
       <article class="panel ask-stat-card">
-        <span class="stat-label">Avg / Remaining Slot</span>
+        <span class="stat-label">Avg / Slot</span>
         <strong class="stat-value mono" id="askAvg">—</strong>
         <span class="stat-foot">Keep runway healthy</span>
       </article>
       <article class="panel ask-stat-card">
-        <span class="stat-label">Next Bid Ceiling</span>
-        <strong class="stat-value mono accent-gold" id="askCap">—</strong>
-        <span class="stat-foot">After reserving 0.5/slot</span>
+        <span class="stat-label">Next Spend Guide</span>
+        <strong class="stat-value mono accent-gold" id="askNextSpend">—</strong>
+        <span class="stat-foot" id="askNextName">Next focus target</span>
       </article>
-      <article class="panel ask-stat-card wide">
-        <span class="stat-label">Squad Gaps vs NK</span>
-        <div class="gap-row" id="gapRow"></div>
+      <article class="panel ask-stat-card">
+        <span class="stat-label">Hard Ceiling</span>
+        <strong class="stat-value mono" id="askCap">—</strong>
+        <span class="stat-foot">After 0.5/slot reserve</span>
       </article>
     </section>
 
-    <div class="ask-layout">
-      <!-- Wishlist builder -->
+    <section class="focus-strip panel" id="focusStrip"></section>
+
+    <div class="war-grid">
       <section class="panel wishlist-builder">
         <header class="panel-head">
-          <h2>My Target List</h2>
-          <span class="chip gold">Add who you want</span>
+          <h2>My Targets</h2>
+          <span class="chip gold">HIGH · MID · LOW</span>
         </header>
         <p class="desk-hint">
-          Mark players you want for ASK. Set want level (1–10) and optional max bid.
-          The desk watches the live auction and tells you FIGHT / WATCH / PASS.
+          <strong>HIGH</strong> = must have (fight to stretch) ·
+          <strong>MID</strong> = want if value ·
+          <strong>LOW</strong> = filler / trap bait
         </p>
         <div class="add-target-row" data-writer-only>
           <select id="targetSelect"></select>
-          <input type="number" id="wantLevel" min="1" max="10" value="8" title="Want level" />
+          <select id="tierSelect" title="Priority tier">
+            <option value="high">HIGH</option>
+            <option value="mid" selected>MID</option>
+            <option value="low">LOW</option>
+          </select>
           <input type="number" id="maxBid" step="0.5" min="0" placeholder="Max bid" title="Your max bid" />
           <input type="text" id="targetNotes" placeholder="Note (optional)" />
-          <button class="btn btn-ask" id="btnAddTarget">Add Target</button>
+          <button class="btn btn-ask" id="btnAddTarget">Add</button>
+        </div>
+        <div class="tier-tabs" id="tierTabs">
+          <button class="tier-tab active" data-tier-filter="all">All</button>
+          <button class="tier-tab" data-tier-filter="high">HIGH</button>
+          <button class="tier-tab" data-tier-filter="mid">MID</button>
+          <button class="tier-tab" data-tier-filter="low">LOW</button>
         </div>
         <div class="target-list" id="targetList"></div>
       </section>
 
-      <!-- Side intel -->
       <aside class="ask-side">
-        <article class="panel">
+        <article class="panel opponent-panel">
           <header class="panel-head">
-            <h2>ASK Squad</h2>
-          </header>
-          <ul class="squad-list" id="askSquadList"></ul>
-        </article>
-        <article class="panel">
-          <header class="panel-head">
-            <h2>NK Threat Board</h2>
+            <h2>Opponent — NK</h2>
+            <span class="chip" id="nkPressure">—</span>
           </header>
           <div id="nkBoard"></div>
+          <div class="opp-weak" id="nkWeak"></div>
+          <h3 class="side-sub">Their squad</h3>
           <ul class="squad-list" id="nkSquadList"></ul>
+        </article>
+
+        <article class="panel trap-panel">
+          <header class="panel-head">
+            <h2>Trap Playbook</h2>
+            <span class="chip gold">Force NK overpay</span>
+          </header>
+          <div id="trapList"></div>
+        </article>
+
+        <article class="panel">
+          <header class="panel-head"><h2>ASK Squad</h2></header>
+          <ul class="squad-list" id="askSquadList"></ul>
         </article>
       </aside>
     </div>
 
-    <!-- Engine alternatives -->
     <section class="panel engine-panel">
       <header class="panel-head">
-        <h2>Best Available for ASK</h2>
-        <span class="chip gold">Live pool analysis</span>
+        <h2>Smart Adds (not on your list yet)</h2>
+        <span class="chip gold">Pool picks</span>
       </header>
-      <p class="desk-hint">
-        Ranked by ASK needs, affordability, opponent composition, and value — use these if your targets go expensive or get taken.
-      </p>
+      <p class="desk-hint">Use these if HIGH targets get expensive or stolen. Quick-add as HIGH / MID / LOW.</p>
       <div class="engine-grid" id="engineGrid"></div>
     </section>
   </main>

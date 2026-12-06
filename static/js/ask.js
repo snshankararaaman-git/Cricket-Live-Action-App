@@ -1,4 +1,4 @@
-/* ASK Captain Desk — Viswesh strategy cockpit */
+/* ASK War Room — tiered targets, opponent intel, traps, bid plans */
 
 async function api(path, options = {}) {
   return AuctionAuth.api(path, options);
@@ -28,6 +28,7 @@ function escapeHtml(str) {
 
 let briefing = null;
 let availablePlayers = [];
+let tierFilter = "all";
 
 async function refresh() {
   briefing = await api("/api/ask/briefing");
@@ -36,34 +37,46 @@ async function refresh() {
 }
 
 function renderAll() {
-  const { ask, nk, needs, nk_needs, budget_plan, targets, engine_picks, live_brief, auction } =
-    briefing;
+  const {
+    ask,
+    needs,
+    budget_plan,
+    targets,
+    engine_picks,
+    live_brief,
+    auction,
+    focus,
+    opponent_intel,
+    trap_playbook,
+  } = briefing;
 
   document.getElementById("askRem").textContent = fmt(budget_plan.remaining);
   document.getElementById("askSlots").textContent =
-    `${budget_plan.slots_remaining} slots left · ${ask.slots_filled}/12 filled`;
+    `${budget_plan.slots_remaining} slots · ${ask.slots_filled}/12`;
   document.getElementById("askAvg").textContent = fmt(budget_plan.avg_per_slot);
   document.getElementById("askCap").textContent = fmt(budget_plan.hard_cap_next);
+  document.getElementById("askNextSpend").textContent = fmt(budget_plan.recommended_next_spend);
+  const next = focus?.next_pick;
+  document.getElementById("askNextName").textContent = next
+    ? `Focus: ${next.player.name} (${(next.tier || "").toUpperCase()})`
+    : "Add HIGH targets to focus";
 
-  const gap = document.getElementById("gapRow");
-  const chips = [
-    ["ASK Bat need", needs.batting, needs.batting >= 2],
-    ["ASK Bowl need", needs.bowling, needs.bowling >= 2],
-    ["ASK AR need", needs.allrounder, needs.allrounder >= 2],
-    ["Budget pressure", needs.budget_pressure, needs.budget_pressure >= 2],
-    ["NK Bat need", nk_needs.batting, false],
-    ["NK Bowl need", nk_needs.bowling, false],
-  ];
-  gap.innerHTML = chips
-    .map(
-      ([label, val, warn]) =>
-        `<span class="gap-chip ${warn ? "warn" : ""}">${label} <strong>${fmt(val)}</strong></span>`
-    )
-    .join("");
+  document.getElementById("focusStrip").innerHTML = `
+    <div class="focus-chip high"><b>${focus?.high_count ?? 0}</b> HIGH must-haves</div>
+    <div class="focus-chip mid"><b>${focus?.mid_count ?? 0}</b> MID value</div>
+    <div class="focus-chip low"><b>${focus?.low_count ?? 0}</b> LOW / traps</div>
+    <div class="focus-chip tip">
+      ${
+        next
+          ? `Next focus <strong>${escapeHtml(next.player.name)}</strong> — open ${fmt(next.bid_plan.open)} · sweet ${fmt(next.bid_plan.sweet)} · stop ${fmt(next.bid_plan.hard_stop)}`
+          : "Build your HIGH list first — those drive the auction plan"
+      }
+    </div>
+  `;
 
   const header = document.getElementById("headerLive");
   if (live_brief) {
-    header.textContent = `LIVE · ${live_brief.player.name} · ${fmt(live_brief.current_bid)} pts`;
+    header.textContent = `LIVE · ${live_brief.player.name} · ${fmt(live_brief.current_bid)} pts · ${live_brief.action}`;
     header.classList.add("hot");
   } else {
     header.textContent =
@@ -74,7 +87,9 @@ function renderAll() {
   renderLiveAlert(live_brief);
   renderTargetSelect(targets);
   renderTargets(targets);
-  renderSquads(ask, nk, nk_needs);
+  renderOpponent(opponent_intel);
+  renderTraps(trap_playbook || []);
+  document.getElementById("askSquadList").innerHTML = squadHtml(ask.players);
   renderEngine(engine_picks);
 }
 
@@ -86,19 +101,26 @@ function renderLiveAlert(live) {
   }
   el.classList.remove("hidden");
   const p = live.player;
+  const plan = live.bid_plan || {};
+  const tier = live.tier ? live.tier.toUpperCase() : "OFF-LIST";
   el.innerHTML = `
     <div>
-      <div class="stat-label">${live.on_wishlist ? "YOUR TARGET IS LIVE" : "ON THE BLOCK (not on list)"}</div>
+      <div class="stat-label">
+        ${live.on_wishlist ? "YOUR TARGET IS LIVE" : "ON THE BLOCK"}
+        · <span class="tier-pill ${live.tier || "mid"}">${tier}</span>
+      </div>
       <h3 class="la-name">${escapeHtml(p.name)}</h3>
       <div style="color:var(--muted);font-size:0.85rem">
-        ${escapeHtml(p.category)} · Base ${fmt(p.base_price)} · Current ${fmt(live.current_bid)} pts
-        · Leading: ${live.leading === "ask" ? "ASK (you)" : live.leading === "nk" ? "Northern Knights" : "—"}
+        ${escapeHtml(p.category)} · Base ${fmt(p.base_price)} · Now ${fmt(live.current_bid)}
+        · Lead: ${live.leading === "ask" ? "ASK (you)" : live.leading === "nk" ? "Northern Knights" : "—"}
       </div>
-      <p style="margin:0.55rem 0 0;font-size:0.9rem">${escapeHtml(live.advice || "")}</p>
-      <div class="mini-stats" style="margin-top:0.55rem">
-        <span class="mini-chip">Your ceiling ${fmt(live.effective_max)}</span>
-        <span class="mini-chip">Bat ${fmt(p.batting)}</span>
-        <span class="mini-chip">Bowl ${fmt(p.bowling)}</span>
+      <p style="margin:0.55rem 0 0;font-size:0.95rem">${escapeHtml(live.advice || "")}</p>
+      ${live.trap_hint ? `<div class="trap-callout">${escapeHtml(live.trap_hint)}</div>` : ""}
+      <div class="bid-plan-row">
+        <span><em>Open</em><b>${fmt(plan.open)}</b></span>
+        <span><em>Sweet</em><b>${fmt(plan.sweet)}</b></span>
+        <span><em>Stretch</em><b>${fmt(plan.stretch)}</b></span>
+        <span><em>Hard stop</em><b>${fmt(plan.hard_stop)}</b></span>
       </div>
     </div>
     <div class="la-action action-badge ${live.action}">${escapeHtml(live.action)}</div>
@@ -111,74 +133,115 @@ function renderTargetSelect(targets) {
   const opts = availablePlayers
     .filter((p) => !p.is_captain && !taken.has(p.id))
     .sort((a, b) => b.priority - a.priority || a.name.localeCompare(b.name));
-
   sel.innerHTML =
-    `<option value="">Select available player…</option>` +
+    `<option value="">Select player…</option>` +
     opts
       .map(
         (p) =>
-          `<option value="${p.id}">${escapeHtml(p.name)} · ${escapeHtml(p.category)} · base ${fmt(p.base_price)}</option>`
+          `<option value="${p.id}">${escapeHtml(p.name)} · ${escapeHtml(p.category)} · ${fmt(p.base_price)}</option>`
       )
       .join("");
 }
 
 function renderTargets(targets) {
   const host = document.getElementById("targetList");
-  if (!targets.length) {
-    host.innerHTML = `<p style="color:var(--muted)">No targets yet — add the players you want for ASK.</p>`;
+  let list = targets;
+  if (tierFilter !== "all") list = targets.filter((t) => t.tier === tierFilter);
+  if (!list.length) {
+    host.innerHTML = `<p style="color:var(--muted)">No targets in this view — add players with a HIGH / MID / LOW tier.</p>`;
     return;
   }
-
-  host.innerHTML = targets
+  host.innerHTML = list
     .map((t) => {
       const p = t.player;
+      const plan = t.bid_plan || {};
       return `
-      <article class="target-card ${t.action} ${t.is_live ? "live-now" : ""}">
+      <article class="target-card ${t.action} tier-${t.tier} ${t.is_live ? "live-now" : ""}">
         <div class="target-top">
           <div>
+            <div class="tier-pill ${t.tier}">${(t.tier || "").toUpperCase()}</div>
             <h3>${escapeHtml(p.name)}${t.is_live ? " · LIVE" : ""}</h3>
             <div class="target-meta">
               ${escapeHtml(p.category)}
               ${p.bowling_type ? " · " + escapeHtml(p.bowling_type) : ""}
-              · status ${escapeHtml(p.status)}
+              · ${escapeHtml(p.status)}
               ${t.notes ? " · “" + escapeHtml(t.notes) + "”" : ""}
             </div>
           </div>
           <span class="action-badge ${t.action}">${escapeHtml(t.action)}</span>
         </div>
+        <div class="bid-plan-row compact">
+          <span><em>Open</em><b>${fmt(plan.open)}</b></span>
+          <span><em>Sweet</em><b>${fmt(plan.sweet)}</b></span>
+          <span><em>Stretch</em><b>${fmt(plan.stretch)}</b></span>
+          <span><em>Stop</em><b>${fmt(plan.hard_stop)}</b></span>
+        </div>
         <div class="target-nums">
-          <span class="mini-chip">Want ${t.want_level}/10</span>
           <span class="mini-chip">Base ${fmt(p.base_price)}</span>
-          <span class="mini-chip">Your max ${t.max_bid != null ? fmt(t.max_bid) : "—"}</span>
-          <span class="mini-chip">Ceiling ${fmt(t.effective_max)}</span>
+          <span class="mini-chip">Your max ${t.max_bid != null ? fmt(t.max_bid) : "auto"}</span>
           <span class="mini-chip">Bat ${fmt(p.batting)}</span>
           <span class="mini-chip">Bowl ${fmt(p.bowling)}</span>
         </div>
-        <ul class="target-reasons">
-          ${(t.reasons || []).map((r) => `<li>${escapeHtml(r)}</li>`).join("")}
-        </ul>
+        <ul class="target-reasons">${(t.reasons || []).map((r) => `<li>${escapeHtml(r)}</li>`).join("")}</ul>
+        ${t.trap_hint ? `<div class="trap-callout">${escapeHtml(t.trap_hint)}</div>` : ""}
         ${t.live_advice ? `<div class="live-advice">${escapeHtml(t.live_advice)}</div>` : ""}
-        <div class="target-actions">
-          <button class="btn btn-ghost" data-edit="${t.wishlist_id}" data-want="${t.want_level}" data-max="${t.max_bid ?? ""}">Edit</button>
+        <div class="target-actions" data-writer-only>
+          <button class="btn btn-ghost" data-tier-set="${t.wishlist_id}" data-tier="high">HIGH</button>
+          <button class="btn btn-ghost" data-tier-set="${t.wishlist_id}" data-tier="mid">MID</button>
+          <button class="btn btn-ghost" data-tier-set="${t.wishlist_id}" data-tier="low">LOW</button>
+          <button class="btn btn-ghost" data-edit="${t.wishlist_id}" data-max="${t.max_bid ?? ""}" data-tier="${t.tier}">Max bid</button>
           <button class="btn btn-ghost" data-remove="${t.wishlist_id}">Remove</button>
         </div>
       </article>`;
     })
     .join("");
+  AuctionAuth.applyWriterLocks(host);
 }
 
-function renderSquads(ask, nk, nkNeeds) {
-  document.getElementById("askSquadList").innerHTML = squadHtml(ask.players);
+function renderOpponent(opp) {
+  if (!opp) return;
+  const pressure = document.getElementById("nkPressure");
+  pressure.textContent = `Pressure ${opp.pressure || "—"}`;
+  pressure.className = `chip ${opp.pressure === "high" ? "" : "gold"}`;
+
   document.getElementById("nkBoard").innerHTML = `
-    <span class="mini-chip">Bat ${fmt(nk.batting_strength)}</span>
-    <span class="mini-chip">Bowl ${fmt(nk.bowling_strength)}</span>
-    <span class="mini-chip">AR ${nk.allrounder_count}</span>
-    <span class="mini-chip">${fmt(nk.remaining_budget)} pts left</span>
-    <span class="mini-chip">${nk.slots_remaining} slots</span>
-    <span class="mini-chip">NK bat need ${fmt(nkNeeds.batting)}</span>
-    <span class="mini-chip">NK bowl need ${fmt(nkNeeds.bowling)}</span>
+    <div class="opp-stats">
+      <div><em>Budget left</em><b class="mono">${fmt(opp.remaining_budget)}</b></div>
+      <div><em>Slots</em><b class="mono">${opp.slots_remaining}</b></div>
+      <div><em>Avg/slot</em><b class="mono">${fmt(opp.avg_per_slot)}</b></div>
+      <div><em>Bat str</em><b class="mono">${fmt(opp.batting_strength)}</b></div>
+      <div><em>Bowl str</em><b class="mono">${fmt(opp.bowling_strength)}</b></div>
+      <div><em>ARs</em><b class="mono">${opp.allrounder_count}</b></div>
+    </div>
+    <div class="target-nums" style="margin-top:0.65rem">
+      <span class="mini-chip">NK bat need ${fmt(opp.needs?.batting)}</span>
+      <span class="mini-chip">NK bowl need ${fmt(opp.needs?.bowling)}</span>
+      <span class="mini-chip">NK AR need ${fmt(opp.needs?.allrounder)}</span>
+    </div>
   `;
-  document.getElementById("nkSquadList").innerHTML = squadHtml(nk.players);
+  document.getElementById("nkWeak").innerHTML = `
+    <strong>Weak side:</strong> ${escapeHtml(opp.weak_side || "balanced")}
+    · Captain ${escapeHtml(opp.captain || "—")}
+  `;
+  document.getElementById("nkSquadList").innerHTML = squadHtml(opp.players || []);
+}
+
+function renderTraps(traps) {
+  const host = document.getElementById("trapList");
+  if (!traps.length) {
+    host.innerHTML = `<p style="color:var(--muted)">No trap signal yet.</p>`;
+    return;
+  }
+  host.innerHTML = traps
+    .map(
+      (t) => `
+    <div class="trap-card">
+      <h4>${escapeHtml(t.title)}</h4>
+      <p class="trap-move">${escapeHtml(t.move)}</p>
+      <p class="trap-why">${escapeHtml(t.why)}</p>
+    </div>`
+    )
+    .join("");
 }
 
 function squadHtml(players) {
@@ -207,25 +270,37 @@ function renderEngine(picks) {
       const p = r.player;
       return `
       <article class="engine-card ${r.on_wishlist ? "on-list" : ""}">
-        <div class="stat-label">#${i + 1} score ${fmt(r.score)}${r.on_wishlist ? " · on your list" : ""}</div>
+        <div class="stat-label">#${i + 1} · score ${fmt(r.score)}${r.on_wishlist ? " · listed" : ""}</div>
         <h3>${escapeHtml(p.name)}</h3>
         <div class="target-nums">
           <span class="mini-chip">${escapeHtml(p.category)}</span>
           <span class="mini-chip">Base ${fmt(p.base_price)}</span>
-          <span class="mini-chip">Max ~${fmt(r.suggested_max_bid)}</span>
-          <span class="mini-chip">Bat ${fmt(p.batting)}</span>
-          <span class="mini-chip">Bowl ${fmt(p.bowling)}</span>
+          <span class="mini-chip">~${fmt(r.suggested_max_bid)} max</span>
         </div>
-        <ul class="target-reasons">${(r.reasons || []).map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>
+        <ul class="target-reasons">${(r.reasons || []).slice(0, 3).map((x) => `<li>${escapeHtml(x)}</li>`).join("")}</ul>
         ${
           r.on_wishlist
             ? ""
-            : `<div class="target-actions"><button class="btn btn-ask" data-quick-add="${p.id}">Add to my list</button></div>`
+            : `<div class="target-actions" data-writer-only>
+                <button class="btn btn-ask" data-quick-add="${p.id}" data-tier="high">+ HIGH</button>
+                <button class="btn btn-ghost" data-quick-add="${p.id}" data-tier="mid">+ MID</button>
+                <button class="btn btn-ghost" data-quick-add="${p.id}" data-tier="low">+ LOW</button>
+              </div>`
         }
       </article>`;
     })
     .join("");
+  AuctionAuth.applyWriterLocks(grid);
 }
+
+document.getElementById("tierTabs").addEventListener("click", (e) => {
+  const tab = e.target.closest("[data-tier-filter]");
+  if (!tab) return;
+  document.querySelectorAll(".tier-tab").forEach((t) => t.classList.remove("active"));
+  tab.classList.add("active");
+  tierFilter = tab.dataset.tierFilter;
+  if (briefing) renderTargets(briefing.targets || []);
+});
 
 document.getElementById("btnAddTarget").addEventListener("click", async () => {
   const playerId = Number(document.getElementById("targetSelect").value);
@@ -233,7 +308,7 @@ document.getElementById("btnAddTarget").addEventListener("click", async () => {
     toast("Select a player first", "error");
     return;
   }
-  const want = Number(document.getElementById("wantLevel").value) || 5;
+  const tier = document.getElementById("tierSelect").value;
   const maxRaw = document.getElementById("maxBid").value;
   const notes = document.getElementById("targetNotes").value.trim();
   try {
@@ -241,15 +316,14 @@ document.getElementById("btnAddTarget").addEventListener("click", async () => {
       method: "POST",
       body: JSON.stringify({
         player_id: playerId,
-        want_level: want,
+        tier,
         max_bid: maxRaw === "" ? null : Number(maxRaw),
         notes,
       }),
     });
     document.getElementById("targetNotes").value = "";
     document.getElementById("maxBid").value = "";
-    document.getElementById("wantLevel").value = "8";
-    toast("Target added");
+    toast(`Added as ${tier.toUpperCase()}`);
     await refresh();
   } catch (err) {
     toast(err.message, "error");
@@ -258,36 +332,39 @@ document.getElementById("btnAddTarget").addEventListener("click", async () => {
 
 document.getElementById("targetList").addEventListener("click", async (e) => {
   const remove = e.target.closest("[data-remove]");
-  if (remove) {
-    try {
-      await api(`/api/ask/wishlist/${remove.dataset.remove}`, { method: "DELETE" });
-      toast("Removed from list");
-      await refresh();
-    } catch (err) {
-      toast(err.message, "error");
-    }
-    return;
-  }
-
+  const tierBtn = e.target.closest("[data-tier-set]");
   const edit = e.target.closest("[data-edit]");
-  if (edit) {
-    const want = prompt("Want level (1–10)", edit.dataset.want);
-    if (want == null) return;
-    const maxBid = prompt("Max bid (blank = none)", edit.dataset.max);
-    if (maxBid == null) return;
-    try {
+  try {
+    if (remove) {
+      await api(`/api/ask/wishlist/${remove.dataset.remove}`, { method: "DELETE" });
+      toast("Removed");
+      await refresh();
+      return;
+    }
+    if (tierBtn) {
+      await api(`/api/ask/wishlist/${tierBtn.dataset.tierSet}`, {
+        method: "PUT",
+        body: JSON.stringify({ tier: tierBtn.dataset.tier }),
+      });
+      toast(`Set ${tierBtn.dataset.tier.toUpperCase()}`);
+      await refresh();
+      return;
+    }
+    if (edit) {
+      const maxBid = prompt("Max bid (blank = auto ceiling)", edit.dataset.max);
+      if (maxBid == null) return;
       await api(`/api/ask/wishlist/${edit.dataset.edit}`, {
         method: "PUT",
         body: JSON.stringify({
-          want_level: Number(want),
+          tier: edit.dataset.tier,
           max_bid: maxBid === "" ? null : Number(maxBid),
         }),
       });
-      toast("Target updated");
+      toast("Updated");
       await refresh();
-    } catch (err) {
-      toast(err.message, "error");
     }
+  } catch (err) {
+    toast(err.message, "error");
   }
 });
 
@@ -297,9 +374,12 @@ document.getElementById("engineGrid").addEventListener("click", async (e) => {
   try {
     await api("/api/ask/wishlist", {
       method: "POST",
-      body: JSON.stringify({ player_id: Number(btn.dataset.quickAdd), want_level: 7 }),
+      body: JSON.stringify({
+        player_id: Number(btn.dataset.quickAdd),
+        tier: btn.dataset.tier || "mid",
+      }),
     });
-    toast("Added to target list");
+    toast(`Added as ${(btn.dataset.tier || "mid").toUpperCase()}`);
     await refresh();
   } catch (err) {
     toast(err.message, "error");
