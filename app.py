@@ -1432,11 +1432,11 @@ def api_place_bid():
 
 
 def _bid_step(amount: float) -> float:
-    """League bid increments: <5 → 0.2, ≤10 → 0.5, >10 → 1."""
+    """League bid increments: <5 → 0.2, <10 → 0.5, ≥10 → 1."""
     a = float(amount or 0)
     if a < 5:
         return 0.2
-    if a <= 10:
+    if a < 10:
         return 0.5
     return 1.0
 

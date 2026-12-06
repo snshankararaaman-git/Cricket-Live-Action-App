@@ -13,11 +13,11 @@ let spinItems = [];
 let spinAngle = 0;
 let spinBusy = false;
 
-/** Bid step: <5 → 0.2, ≤10 → 0.5, >10 → 1 */
+/** Bid step: <5 → 0.2, <10 → 0.5, ≥10 → 1 (10 → 11, not 10.5) */
 function bidStep(amount) {
   const a = Number(amount) || 0;
   if (a < 5) return 0.2;
-  if (a <= 10) return 0.5;
+  if (a < 10) return 0.5;
   return 1;
 }
 
@@ -280,8 +280,8 @@ function renderAuction() {
     if (hint) {
       const step = bidStep(bid);
       hint.textContent = hasLeader
-        ? `Next raise +${fmt(step)} (<5→0.2 · ≤10→0.5 · >10→1)`
-        : `Open at base · then <5→+0.2 · ≤10→+0.5 · >10→+1`;
+        ? `Next raise +${fmt(step)} (<5→0.2 · <10→0.5 · ≥10→1)`
+        : `Open at base · then <5→+0.2 · <10→+0.5 · ≥10→+1`;
     }
 
     const undoBidBtn = document.getElementById("btnUndoBid");
