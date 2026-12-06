@@ -58,10 +58,12 @@ No need to keep Terminal open after `./service.sh start`.
 | **writer** | Bid, sell, manage players, edit wishlist |
 | **admin** | Writer + invite users + reset auction |
 
-**First admin** email defaults to `viswesh@ask.local`.
+**Primary admin**
 
-- Set password with env `AUCTION_ADMIN_PASSWORD`, or leave empty so the server **prints a generated password** on first boot  
-- Change it after first login from the Access page
+- Email: `snshankararaaman@gmail.com`  
+- Password: `cricket24@`  
+
+(Override with `AUCTION_ADMIN_EMAIL` / `AUCTION_ADMIN_PASSWORD` if needed.)
 
 **Add friends:** open `/access` → enter their email → choose viewer or writer → share the temp password shown on screen.
 

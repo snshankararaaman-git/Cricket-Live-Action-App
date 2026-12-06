@@ -271,24 +271,53 @@ def _bootstrap_config() -> dict:
         except Exception:
             pass
     return {
-        "admin_email": "viswesh@ask.local",
-        "admin_name": "Viswesh",
+        "admin_email": "snshankararaaman@gmail.com",
+        "admin_name": "Shankar",
         "admin_password": "",
     }
 
 
 def _ensure_bootstrap_admin(conn) -> None:
-    count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-    if count:
-        return
+    """Create or update the primary admin from bootstrap / env."""
     cfg = _bootstrap_config()
-    email = normalize_email(cfg.get("admin_email", "viswesh@ask.local"))
-    name = (cfg.get("admin_name") or "Admin").strip()
+    email = normalize_email(
+        os.environ.get("AUCTION_ADMIN_EMAIL")
+        or cfg.get("admin_email")
+        or "snshankararaaman@gmail.com"
+    )
+    name = (
+        os.environ.get("AUCTION_ADMIN_NAME")
+        or cfg.get("admin_name")
+        or "Admin"
+    ).strip()
     password = (
         os.environ.get("AUCTION_ADMIN_PASSWORD")
         or (cfg.get("admin_password") or "").strip()
-        or make_temp_password()
+        or ""
     )
+    if not valid_email(email):
+        return
+
+    existing = conn.execute(
+        "SELECT id FROM users WHERE email = ?", (email,)
+    ).fetchone()
+
+    if existing:
+        if password:
+            conn.execute(
+                """
+                UPDATE users
+                SET name = ?, password_hash = ?, role = 'admin', active = 1
+                WHERE email = ?
+                """,
+                (name, hash_password(password), email),
+            )
+            conn.commit()
+            print(f"\n  Bootstrap admin updated: {email}\n")
+        return
+
+    if not password:
+        password = make_temp_password()
     conn.execute(
         """
         INSERT INTO users (email, name, password_hash, role, active, created_at)
@@ -298,7 +327,7 @@ def _ensure_bootstrap_admin(conn) -> None:
     )
     conn.commit()
     print(f"\n  Bootstrap admin created: {email}")
-    print(f"  Temporary password: {password}")
+    print(f"  Password: {password}")
     print("  Change it after login · add friends from Access page\n")
 
 

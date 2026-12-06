@@ -1,6 +1,6 @@
 {
-  "admin_email": "viswesh@ask.local",
-  "admin_name": "Viswesh",
-  "admin_password": "",
-  "note": "Leave admin_password empty to auto-generate on first boot (printed in server logs). Or set AUCTION_ADMIN_PASSWORD env var."
+  "admin_email": "snshankararaaman@gmail.com",
+  "admin_name": "Shankar",
+  "admin_password": "cricket24@",
+  "note": "Primary admin. Override with AUCTION_ADMIN_EMAIL / AUCTION_ADMIN_PASSWORD env vars if needed."
 }
