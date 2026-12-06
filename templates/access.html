@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Access — Cricket Auction</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/style.css" />
+  <link rel="stylesheet" href="/static/css/auth.css" />
+</head>
+<body>
+  <div class="bg-grid" aria-hidden="true"></div>
+  <header class="topbar">
+    <div class="brand">
+      <div>
+        <h1 class="brand-title">ACCESS</h1>
+        <p class="brand-sub">Invite friends by email · viewer or writer</p>
+      </div>
+    </div>
+    <div class="top-actions">
+      <a class="btn btn-ghost" href="/">Auction</a>
+      <a class="btn btn-ask" href="/ask">ASK Desk</a>
+      <button class="btn btn-ghost" id="btnLogout">Logout</button>
+    </div>
+  </header>
+
+  <main class="main access-main">
+    <section class="panel">
+      <header class="panel-head">
+        <h2>Add access by email</h2>
+        <span class="chip">Admin</span>
+      </header>
+      <p class="desk-hint">
+        <strong>Viewer</strong> — watch live auction &amp; ASK desk (read-only).<br />
+        <strong>Writer</strong> — bid, sell, manage players &amp; wishlist.<br />
+        Share the login URL plus the temp password shown after you add them.
+      </p>
+      <form class="access-form" id="addForm">
+        <label>Email <input type="email" id="fEmail" required placeholder="friend@gmail.com" /></label>
+        <label>Name <input type="text" id="fName" placeholder="Optional" /></label>
+        <label>Role
+          <select id="fRole">
+            <option value="viewer">Viewer</option>
+            <option value="writer" selected>Writer</option>
+            <option value="admin">Admin</option>
+          </select>
+        </label>
+        <label>Password <input type="text" id="fPass" placeholder="Auto if blank" /></label>
+        <button class="btn btn-primary" type="submit">Grant access</button>
+      </form>
+      <p class="temp-pass" id="tempPass"></p>
+    </section>
+
+    <section class="panel">
+      <header class="panel-head"><h2>People with access</h2></header>
+      <div class="users-table-wrap">
+        <table class="players-table" id="usersTable">
+          <thead>
+            <tr>
+              <th>Email</th>
+              <th>Name</th>
+              <th>Role</th>
+              <th>Status</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="usersBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="panel share-box">
+      <header class="panel-head"><h2>Share with friends</h2></header>
+      <ol class="share-steps">
+        <li>Keep the service running with <code>./service.sh start</code> (no Terminal window needed after that).</li>
+        <li>Same Wi‑Fi: friends open <code id="shareLan">http://YOUR-IP:5050</code></li>
+        <li>Internet: run a tunnel (e.g. Cloudflare Tunnel / ngrok) pointed at port 5050, then share that HTTPS link.</li>
+        <li>Add their email here as <strong>viewer</strong> or <strong>writer</strong> and send them the password.</li>
+      </ol>
+      <p class="desk-hint" id="shareHint"></p>
+    </section>
+  </main>
+  <div class="toast-host" id="toastHost"></div>
+  <script src="/static/js/auth.js"></script>
+  <script src="/static/js/access.js"></script>
+</body>
+</html>

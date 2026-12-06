@@ -1,0 +1,1862 @@
+"""Cricket Auction Management — Flask backend with full auction logic."""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import sqlite3
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from flask import Flask, jsonify, redirect, render_template, request, url_for
+from flask_cors import CORS
+
+from auth_util import (
+    can_write,
+    current_user,
+    hash_password,
+    is_admin,
+    login_user,
+    logout_user,
+    make_temp_password,
+    normalize_email,
+    require_admin,
+    require_login,
+    require_writer,
+    valid_email,
+    verify_password,
+)
+from seed_players import SEED_PLAYERS, TEAMS
+
+BASE_DIR = Path(__file__).resolve().parent
+# Cloud hosts: set DATA_DIR to a persistent volume (e.g. /data)
+DATA_DIR = Path(os.environ.get("DATA_DIR", str(BASE_DIR / "data")))
+DB_PATH = DATA_DIR / "auction.db"
+SECRET_PATH = DATA_DIR / "secret.key"
+BOOTSTRAP_PATH = Path(
+    os.environ.get("BOOTSTRAP_PATH", str(BASE_DIR / "data" / "access_bootstrap.json"))
+)
+
+app = Flask(__name__, static_folder="static", template_folder="templates")
+CORS(app, supports_credentials=True)
+
+CAPTAIN_BUDGET = 30.0
+AUCTION_BUDGET = 120.0
+MAX_PLAYERS = 12
+# PaaS platforms inject PORT; local default 5050
+PORT = int(os.environ.get("PORT") or os.environ.get("AUCTION_PORT") or "5050")
+
+
+def _load_secret_key() -> str:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    if SECRET_PATH.exists():
+        return SECRET_PATH.read_text(encoding="utf-8").strip()
+    key = secrets.token_hex(32)
+    SECRET_PATH.write_text(key, encoding="utf-8")
+    return key
+
+
+app.secret_key = os.environ.get("AUCTION_SECRET", _load_secret_key())
+app.permanent_session_lifetime = timedelta(days=14)
+
+# HTTPS / reverse-proxy friendly cookies when publicly hosted
+if os.environ.get("FORCE_HTTPS", "").lower() in ("1", "true", "yes") or os.environ.get(
+    "RENDER"
+) or os.environ.get("FLY_APP_NAME"):
+    app.config.update(
+        SESSION_COOKIE_SECURE=True,
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        PREFERRED_URL_SCHEME="https",
+    )
+    try:
+        from werkzeug.middleware.proxy_fix import ProxyFix
+
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Database
+# ---------------------------------------------------------------------------
+
+def get_db():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def init_db():
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    conn = get_db()
+    cur = conn.cursor()
+
+    cur.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS teams (
+            id TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            short TEXT NOT NULL,
+            captain TEXT NOT NULL,
+            captain_budget REAL NOT NULL,
+            auction_budget REAL NOT NULL,
+            spent REAL NOT NULL DEFAULT 0,
+            max_players INTEGER NOT NULL,
+            color TEXT
+        );
+
+        CREATE TABLE IF NOT EXISTS players (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE,
+            category TEXT NOT NULL,
+            primary_role TEXT,
+            secondary_role TEXT,
+            bowling_type TEXT,
+            bowling_hand TEXT,
+            batting_hand TEXT,
+            base_price REAL NOT NULL,
+            batting REAL NOT NULL DEFAULT 5,
+            bowling REAL NOT NULL DEFAULT 5,
+            priority INTEGER NOT NULL DEFAULT 5,
+            is_captain INTEGER NOT NULL DEFAULT 0,
+            status TEXT NOT NULL DEFAULT 'available',
+            team_id TEXT,
+            sold_price REAL,
+            FOREIGN KEY (team_id) REFERENCES teams(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS auction_history (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts TEXT NOT NULL,
+            event_type TEXT NOT NULL,
+            player_id INTEGER,
+            player_name TEXT,
+            team_id TEXT,
+            bid REAL,
+            message TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS auction_state (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            current_player_id INTEGER,
+            current_bid REAL,
+            bidding_team TEXT,
+            status TEXT NOT NULL DEFAULT 'idle'
+        );
+
+        CREATE TABLE IF NOT EXISTS ask_wishlist (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            player_id INTEGER NOT NULL UNIQUE,
+            want_level INTEGER NOT NULL DEFAULT 5,
+            max_bid REAL,
+            notes TEXT,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY (player_id) REFERENCES players(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            email TEXT NOT NULL UNIQUE,
+            name TEXT NOT NULL,
+            password_hash TEXT NOT NULL,
+            role TEXT NOT NULL CHECK (role IN ('viewer', 'writer', 'admin')),
+            active INTEGER NOT NULL DEFAULT 1,
+            created_at TEXT NOT NULL
+        );
+        """
+    )
+
+    team_count = cur.execute("SELECT COUNT(*) FROM teams").fetchone()[0]
+    if team_count == 0:
+        for t in TEAMS.values():
+            cur.execute(
+                """
+                INSERT INTO teams (id, name, short, captain, captain_budget,
+                                   auction_budget, spent, max_players, color)
+                VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
+                """,
+                (
+                    t["id"],
+                    t["name"],
+                    t["short"],
+                    t["captain"],
+                    t["captain_budget"],
+                    t["auction_budget"],
+                    t["max_players"],
+                    t["color"],
+                ),
+            )
+
+        for p in SEED_PLAYERS:
+            status = "available"
+            team_id = None
+            sold_price = None
+            if p.get("is_captain"):
+                status = "sold"
+                team_id = p["captain_team"]
+                sold_price = CAPTAIN_BUDGET
+
+            cur.execute(
+                """
+                INSERT INTO players (
+                    name, category, primary_role, secondary_role, bowling_type,
+                    bowling_hand, batting_hand, base_price, batting, bowling,
+                    priority, is_captain, status, team_id, sold_price
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    p["name"],
+                    p["category"],
+                    p.get("primary_role"),
+                    p.get("secondary_role"),
+                    p.get("bowling_type"),
+                    p.get("bowling_hand"),
+                    p.get("batting_hand"),
+                    p["base_price"],
+                    p["batting"],
+                    p["bowling"],
+                    p["priority"],
+                    1 if p.get("is_captain") else 0,
+                    status,
+                    team_id,
+                    sold_price,
+                ),
+            )
+
+            if p.get("is_captain"):
+                cur.execute(
+                    """
+                    INSERT INTO auction_history (ts, event_type, player_id, player_name,
+                                                 team_id, bid, message)
+                    VALUES (?, 'captain', NULL, ?, ?, ?, ?)
+                    """,
+                    (
+                        _now(),
+                        p["name"],
+                        team_id,
+                        CAPTAIN_BUDGET,
+                        f"{p['name']} locked as captain of {TEAMS[team_id]['name']} "
+                        f"({CAPTAIN_BUDGET:.0f} pts captain budget)",
+                    ),
+                )
+
+        cur.execute(
+            """
+            INSERT INTO auction_state (id, current_player_id, current_bid, bidding_team, status)
+            VALUES (1, NULL, NULL, NULL, 'idle')
+            """
+        )
+
+        conn.commit()
+    else:
+        # Ensure auction_state row exists
+        row = cur.execute("SELECT id FROM auction_state WHERE id = 1").fetchone()
+        if not row:
+            cur.execute(
+                "INSERT INTO auction_state (id, status) VALUES (1, 'idle')"
+            )
+            conn.commit()
+
+    _ensure_bootstrap_admin(conn)
+    conn.close()
+
+
+def _bootstrap_config() -> dict:
+    if BOOTSTRAP_PATH.exists():
+        try:
+            return json.loads(BOOTSTRAP_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            pass
+    return {
+        "admin_email": "viswesh@ask.local",
+        "admin_name": "Viswesh",
+        "admin_password": "AskCaptain1",
+    }
+
+
+def _ensure_bootstrap_admin(conn) -> None:
+    count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+    if count:
+        return
+    cfg = _bootstrap_config()
+    email = normalize_email(cfg.get("admin_email", "viswesh@ask.local"))
+    name = (cfg.get("admin_name") or "Admin").strip()
+    password = cfg.get("admin_password") or make_temp_password()
+    conn.execute(
+        """
+        INSERT INTO users (email, name, password_hash, role, active, created_at)
+        VALUES (?, ?, ?, 'admin', 1, ?)
+        """,
+        (email, name, hash_password(password), _now()),
+    )
+    conn.commit()
+    print(f"\n  Bootstrap admin created: {email}")
+    print(f"  Temporary password: {password}")
+    print("  Change it after login · add friends from Access page\n")
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def row_to_dict(row):
+    if row is None:
+        return None
+    return dict(row)
+
+
+def log_event(conn, event_type, message, player_id=None, player_name=None,
+              team_id=None, bid=None):
+    conn.execute(
+        """
+        INSERT INTO auction_history (ts, event_type, player_id, player_name,
+                                     team_id, bid, message)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (_now(), event_type, player_id, player_name, team_id, bid, message),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Team / squad helpers
+# ---------------------------------------------------------------------------
+
+def team_stats(conn, team_id: str) -> dict:
+    team = row_to_dict(
+        conn.execute("SELECT * FROM teams WHERE id = ?", (team_id,)).fetchone()
+    )
+    players = [
+        row_to_dict(r)
+        for r in conn.execute(
+            "SELECT * FROM players WHERE team_id = ? AND status = 'sold' ORDER BY is_captain DESC, name",
+            (team_id,),
+        ).fetchall()
+    ]
+
+    # Auction spend excludes captain (captain uses fixed captain budget)
+    auction_spent = sum(
+        (p["sold_price"] or 0) for p in players if not p["is_captain"]
+    )
+    remaining_budget = AUCTION_BUDGET - auction_spent
+    slots_filled = len(players)
+    slots_remaining = MAX_PLAYERS - slots_filled
+
+    batters = [p for p in players if p["category"] in ("Batter", "All-rounder")]
+    bowlers = [p for p in players if p["category"] in ("Bowler", "All-rounder")]
+    allrounders = [p for p in players if p["category"] == "All-rounder"]
+    basic = [p for p in players if p["category"] == "Basic"]
+
+    batting_strength = sum(p["batting"] for p in players) if players else 0
+    bowling_strength = sum(p["bowling"] for p in players) if players else 0
+    avg_batting = batting_strength / len(players) if players else 0
+    avg_bowling = bowling_strength / len(players) if players else 0
+    overall = (batting_strength + bowling_strength) / 2 if players else 0
+
+    return {
+        **team,
+        "players": players,
+        "auction_spent": round(auction_spent, 2),
+        "remaining_budget": round(remaining_budget, 2),
+        "slots_filled": slots_filled,
+        "slots_remaining": slots_remaining,
+        "batter_count": len(batters),
+        "bowler_count": len(bowlers),
+        "allrounder_count": len(allrounders),
+        "basic_count": len(basic),
+        "batting_strength": round(batting_strength, 1),
+        "bowling_strength": round(bowling_strength, 1),
+        "avg_batting": round(avg_batting, 2),
+        "avg_bowling": round(avg_bowling, 2),
+        "overall_strength": round(overall, 1),
+        "budget_utilization": round((auction_spent / AUCTION_BUDGET) * 100, 1),
+        "balance_score": _balance_score(players),
+    }
+
+
+def _balance_score(players: list) -> float:
+    if not players:
+        return 0.0
+    cats = {"Batter": 0, "Bowler": 0, "All-rounder": 0, "Basic": 0}
+    for p in players:
+        cats[p["category"]] = cats.get(p["category"], 0) + 1
+    # Ideal-ish XI: ~4 bat, 4 bowl, 3 AR, rest basic — scale to squad size
+    n = len(players)
+    ideal_bat = max(1, round(n * 0.35))
+    ideal_bowl = max(1, round(n * 0.35))
+    ideal_ar = max(1, round(n * 0.25))
+    bat_like = cats["Batter"] + cats["All-rounder"] * 0.5
+    bowl_like = cats["Bowler"] + cats["All-rounder"] * 0.5
+    score = 100
+    score -= abs(bat_like - ideal_bat) * 8
+    score -= abs(bowl_like - ideal_bowl) * 8
+    score -= abs(cats["All-rounder"] - ideal_ar) * 5
+    return round(max(0, min(100, score)), 1)
+
+
+def squad_needs(stats: dict) -> dict:
+    """Identify what the team still needs."""
+    needs = {
+        "batting": 0.0,
+        "bowling": 0.0,
+        "allrounder": 0.0,
+        "budget_pressure": 0.0,
+    }
+    slots = stats["slots_remaining"]
+    if slots <= 0:
+        return needs
+
+    # Prefer filling weak areas
+    if stats["batter_count"] < 4:
+        needs["batting"] += (4 - stats["batter_count"]) * 2.0
+    if stats["bowler_count"] < 4:
+        needs["bowling"] += (4 - stats["bowler_count"]) * 2.0
+    if stats["allrounder_count"] < 2:
+        needs["allrounder"] += (2 - stats["allrounder_count"]) * 2.5
+
+    # If batting strength lags bowling
+    if stats["batting_strength"] < stats["bowling_strength"] - 5:
+        needs["batting"] += 1.5
+    if stats["bowling_strength"] < stats["batting_strength"] - 5:
+        needs["bowling"] += 1.5
+
+    remaining = stats["remaining_budget"]
+    if slots > 0:
+        avg_left = remaining / slots
+        if avg_left < 2:
+            needs["budget_pressure"] = 3.0
+        elif avg_left < 4:
+            needs["budget_pressure"] = 1.5
+
+    return needs
+
+
+# ---------------------------------------------------------------------------
+# Recommendation engine
+# ---------------------------------------------------------------------------
+
+def recommend_players(conn, team_id: str, limit: int = 5) -> list:
+    stats = team_stats(conn, team_id)
+    opp_id = "ask" if team_id == "nk" else "nk"
+    opp = team_stats(conn, opp_id)
+    needs = squad_needs(stats)
+
+    if stats["slots_remaining"] <= 0:
+        return []
+
+    available = [
+        row_to_dict(r)
+        for r in conn.execute(
+            "SELECT * FROM players WHERE status = 'available' ORDER BY priority DESC"
+        ).fetchall()
+    ]
+
+    scored = []
+    for p in available:
+        if p["base_price"] > stats["remaining_budget"]:
+            continue
+
+        # Leave enough budget for remaining slots after this purchase
+        slots_after = stats["slots_remaining"] - 1
+        leftover = stats["remaining_budget"] - p["base_price"]
+        if slots_after > 0 and leftover < slots_after * 0.5:
+            # Too expensive relative to remaining slots — penalize heavily
+            affordability = 0.2
+        else:
+            affordability = 1.0
+            if p["base_price"] <= leftover / max(1, slots_after + 1):
+                affordability = 1.15
+
+        # Role fit
+        role_score = 0.0
+        cat = p["category"]
+        if cat == "Batter":
+            role_score = needs["batting"] * p["batting"] / 10
+        elif cat == "Bowler":
+            role_score = needs["bowling"] * p["bowling"] / 10
+        elif cat == "All-rounder":
+            role_score = (
+                needs["allrounder"] * ((p["batting"] + p["bowling"]) / 20)
+                + needs["batting"] * 0.3
+                + needs["bowling"] * 0.3
+            )
+        else:
+            role_score = 1.0 + (needs["budget_pressure"] * 0.5)
+
+        # Quality
+        quality = (p["batting"] + p["bowling"]) / 2
+        if cat == "All-rounder":
+            quality = (p["batting"] + p["bowling"]) / 2 + 0.5  # slight AR bonus
+        priority_boost = p["priority"] / 10
+
+        # Opponent contrast — if opponent is strong in batting, prefer bowling picks
+        contrast = 0.0
+        if opp["batting_strength"] > opp["bowling_strength"] + 3 and cat in (
+            "Bowler",
+            "All-rounder",
+        ):
+            contrast = 0.8
+        if opp["bowling_strength"] > opp["batting_strength"] + 3 and cat in (
+            "Batter",
+            "All-rounder",
+        ):
+            contrast = 0.8
+
+        # Value for money
+        value = quality / max(p["base_price"], 0.5)
+
+        total = (
+            role_score * 3.0
+            + quality * 1.5
+            + priority_boost * 2.0
+            + contrast
+            + value * 0.8
+        ) * affordability
+
+        reasons = []
+        if cat == "Batter" and needs["batting"] > 0:
+            reasons.append("Fills batting depth")
+        if cat == "Bowler" and needs["bowling"] > 0:
+            reasons.append("Strengthens bowling attack")
+        if cat == "All-rounder":
+            reasons.append("Adds dual batting & bowling value")
+        if affordability > 1:
+            reasons.append("Fits remaining budget plan")
+        if contrast > 0:
+            reasons.append("Counters opponent composition")
+        if value >= 4:
+            reasons.append("Strong value for base price")
+        if not reasons:
+            reasons.append("Solid available option")
+
+        scored.append(
+            {
+                "player": p,
+                "score": round(total, 2),
+                "reasons": reasons,
+                "affordable": True,
+                "suggested_max_bid": _suggested_max_bid(
+                    p, stats["remaining_budget"], stats["slots_remaining"]
+                ),
+            }
+        )
+
+    scored.sort(key=lambda x: x["score"], reverse=True)
+    return scored[:limit]
+
+
+def _suggested_max_bid(player, remaining_budget, slots_remaining) -> float:
+    base = player["base_price"]
+    quality = (player["batting"] + player["bowling"]) / 2
+    # Cap so remaining slots can still be filled at ~0.5 min
+    slots_after = max(0, slots_remaining - 1)
+    hard_cap = remaining_budget - slots_after * 0.5
+    soft = base + (quality / 10) * max(1, base) * 1.5
+    return round(max(base, min(hard_cap, soft)), 1)
+
+
+# ---------------------------------------------------------------------------
+# API — State
+# ---------------------------------------------------------------------------
+
+# ---------------------------------------------------------------------------
+# Auth gate
+# ---------------------------------------------------------------------------
+
+PUBLIC_ENDPOINTS = frozenset({"login", "api_login", "static", "health"})
+ADMIN_WRITE_ENDPOINTS = frozenset({"api_reset", "api_users_create", "api_users_update", "api_users_delete"})
+
+
+@app.before_request
+def access_gate():
+    if request.endpoint in PUBLIC_ENDPOINTS or (
+        request.endpoint and request.endpoint.startswith("static")
+    ):
+        return None
+
+    user = current_user()
+    if not user:
+        if request.path.startswith("/api/"):
+            return jsonify({"error": "Login required", "code": "auth_required"}), 401
+        return redirect(url_for("login", next=request.path))
+
+    # Inactive check via role session is enough; writes need writer/admin
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        if request.endpoint == "api_logout":
+            return None
+        if request.endpoint in ADMIN_WRITE_ENDPOINTS:
+            if not is_admin(user):
+                return jsonify({"error": "Admin only", "code": "forbidden"}), 403
+            return None
+        if request.path.startswith("/api/") and not can_write(user):
+            return jsonify(
+                {
+                    "error": "Viewer access only — ask an admin for writer role",
+                    "code": "forbidden",
+                }
+            ), 403
+    return None
+
+
+@app.route("/health")
+def health():
+    return jsonify({"ok": True, "service": "cricket-auction"})
+
+
+@app.route("/login", methods=["GET"])
+def login():
+    if current_user():
+        return redirect(request.args.get("next") or url_for("index"))
+    return render_template("login.html")
+
+
+@app.route("/access")
+@require_admin
+def access_page():
+    return render_template("access.html")
+
+
+@app.route("/")
+@require_login
+def index():
+    return render_template("index.html")
+
+
+@app.route("/ask")
+@require_login
+def ask_desk():
+    """Agra Super Kings captain strategy cockpit (Viswesh)."""
+    return render_template("ask.html")
+
+
+@app.route("/api/me")
+def api_me():
+    user = current_user()
+    if not user:
+        return jsonify({"authenticated": False}), 401
+    return jsonify(
+        {
+            "authenticated": True,
+            "user": user,
+            "can_write": can_write(user),
+            "is_admin": is_admin(user),
+        }
+    )
+
+
+@app.route("/api/login", methods=["POST"])
+def api_login():
+    data = request.get_json(force=True) or {}
+    email = normalize_email(data.get("email", ""))
+    password = data.get("password") or ""
+    if not valid_email(email):
+        return jsonify({"error": "Enter a valid email"}), 400
+
+    conn = get_db()
+    row = conn.execute(
+        "SELECT * FROM users WHERE email = ? AND active = 1", (email,)
+    ).fetchone()
+    conn.close()
+    if not row or not verify_password(row["password_hash"], password):
+        return jsonify({"error": "Invalid email or password"}), 401
+
+    login_user(row)
+    return jsonify(
+        {
+            "ok": True,
+            "user": {
+                "id": row["id"],
+                "email": row["email"],
+                "name": row["name"],
+                "role": row["role"],
+            },
+            "can_write": row["role"] in ("writer", "admin"),
+            "is_admin": row["role"] == "admin",
+        }
+    )
+
+
+@app.route("/api/logout", methods=["POST"])
+def api_logout():
+    logout_user()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/users", methods=["GET"])
+@require_admin
+def api_users_list():
+    conn = get_db()
+    rows = [
+        row_to_dict(r)
+        for r in conn.execute(
+            "SELECT id, email, name, role, active, created_at FROM users ORDER BY role, email"
+        ).fetchall()
+    ]
+    conn.close()
+    for r in rows:
+        r.pop("password_hash", None)
+    return jsonify(rows)
+
+
+@app.route("/api/users", methods=["POST"])
+@require_admin
+def api_users_create():
+    data = request.get_json(force=True) or {}
+    email = normalize_email(data.get("email", ""))
+    name = (data.get("name") or "").strip() or email.split("@")[0]
+    role = (data.get("role") or "viewer").strip().lower()
+    password = data.get("password") or make_temp_password()
+
+    if not valid_email(email):
+        return jsonify({"error": "Valid email required"}), 400
+    if role not in ("viewer", "writer", "admin"):
+        return jsonify({"error": "Role must be viewer, writer, or admin"}), 400
+    if len(password) < 6:
+        return jsonify({"error": "Password must be at least 6 characters"}), 400
+
+    conn = get_db()
+    try:
+        cur = conn.execute(
+            """
+            INSERT INTO users (email, name, password_hash, role, active, created_at)
+            VALUES (?, ?, ?, ?, 1, ?)
+            """,
+            (email, name, hash_password(password), role, _now()),
+        )
+        conn.commit()
+        uid = cur.lastrowid
+    except sqlite3.IntegrityError:
+        conn.close()
+        return jsonify({"error": "Email already has access"}), 409
+
+    user = row_to_dict(
+        conn.execute(
+            "SELECT id, email, name, role, active, created_at FROM users WHERE id = ?",
+            (uid,),
+        ).fetchone()
+    )
+    conn.close()
+    return jsonify({"user": user, "temp_password": password}), 201
+
+
+@app.route("/api/users/<int:user_id>", methods=["PUT"])
+@require_admin
+def api_users_update(user_id):
+    data = request.get_json(force=True) or {}
+    conn = get_db()
+    row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if not row:
+        conn.close()
+        return jsonify({"error": "User not found"}), 404
+
+    me = current_user()
+    fields = []
+    values = []
+
+    if "name" in data and data["name"]:
+        fields.append("name = ?")
+        values.append(str(data["name"]).strip())
+    if "role" in data:
+        role = str(data["role"]).strip().lower()
+        if role not in ("viewer", "writer", "admin"):
+            conn.close()
+            return jsonify({"error": "Invalid role"}), 400
+        if row["id"] == me["id"] and role != "admin":
+            conn.close()
+            return jsonify({"error": "Cannot demote your own admin account"}), 400
+        fields.append("role = ?")
+        values.append(role)
+    if "active" in data:
+        active = 1 if data["active"] else 0
+        if row["id"] == me["id"] and not active:
+            conn.close()
+            return jsonify({"error": "Cannot deactivate yourself"}), 400
+        fields.append("active = ?")
+        values.append(active)
+    if data.get("password"):
+        if len(str(data["password"])) < 6:
+            conn.close()
+            return jsonify({"error": "Password must be at least 6 characters"}), 400
+        fields.append("password_hash = ?")
+        values.append(hash_password(str(data["password"])))
+
+    if not fields:
+        conn.close()
+        return jsonify({"error": "No changes"}), 400
+
+    values.append(user_id)
+    conn.execute(f"UPDATE users SET {', '.join(fields)} WHERE id = ?", values)
+    conn.commit()
+    updated = row_to_dict(
+        conn.execute(
+            "SELECT id, email, name, role, active, created_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+    )
+    conn.close()
+    return jsonify(updated)
+
+
+@app.route("/api/users/<int:user_id>", methods=["DELETE"])
+@require_admin
+def api_users_delete(user_id):
+    me = current_user()
+    if me and me["id"] == user_id:
+        return jsonify({"error": "Cannot delete yourself"}), 400
+    conn = get_db()
+    conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/state")
+def api_state():
+    conn = get_db()
+    nk = team_stats(conn, "nk")
+    ask = team_stats(conn, "ask")
+    auction = row_to_dict(
+        conn.execute("SELECT * FROM auction_state WHERE id = 1").fetchone()
+    )
+    current_player = None
+    if auction and auction.get("current_player_id"):
+        current_player = row_to_dict(
+            conn.execute(
+                "SELECT * FROM players WHERE id = ?",
+                (auction["current_player_id"],),
+            ).fetchone()
+        )
+
+    history = [
+        row_to_dict(r)
+        for r in conn.execute(
+            "SELECT * FROM auction_history ORDER BY id DESC LIMIT 40"
+        ).fetchall()
+    ]
+    available_count = conn.execute(
+        "SELECT COUNT(*) FROM players WHERE status = 'available'"
+    ).fetchone()[0]
+    sold_count = conn.execute(
+        "SELECT COUNT(*) FROM players WHERE status = 'sold'"
+    ).fetchone()[0]
+    unsold_count = conn.execute(
+        "SELECT COUNT(*) FROM players WHERE status = 'unsold'"
+    ).fetchone()[0]
+    conn.close()
+
+    return jsonify(
+        {
+            "teams": {"nk": nk, "ask": ask},
+            "auction": auction,
+            "current_player": current_player,
+            "history": history,
+            "counts": {
+                "available": available_count,
+                "sold": sold_count,
+                "unsold": unsold_count,
+                "total": available_count + sold_count + unsold_count,
+            },
+            "rules": {
+                "captain_budget": CAPTAIN_BUDGET,
+                "auction_budget": AUCTION_BUDGET,
+                "max_players": MAX_PLAYERS,
+            },
+        }
+    )
+
+
+# ---------------------------------------------------------------------------
+# API — Players
+# ---------------------------------------------------------------------------
+
+@app.route("/api/players")
+def api_players():
+    status = request.args.get("status")
+    conn = get_db()
+    if status:
+        rows = conn.execute(
+            "SELECT * FROM players WHERE status = ? ORDER BY priority DESC, name",
+            (status,),
+        ).fetchall()
+    else:
+        rows = conn.execute(
+            "SELECT * FROM players ORDER BY is_captain DESC, priority DESC, name"
+        ).fetchall()
+    players = [row_to_dict(r) for r in rows]
+    conn.close()
+    return jsonify(players)
+
+
+@app.route("/api/players", methods=["POST"])
+def api_add_player():
+    data = request.get_json(force=True)
+    required = ["name", "category", "base_price"]
+    for key in required:
+        if key not in data or data[key] in (None, ""):
+            return jsonify({"error": f"Missing field: {key}"}), 400
+
+    conn = get_db()
+    try:
+        cur = conn.execute(
+            """
+            INSERT INTO players (
+                name, category, primary_role, secondary_role, bowling_type,
+                bowling_hand, batting_hand, base_price, batting, bowling,
+                priority, is_captain, status
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'available')
+            """,
+            (
+                data["name"].strip(),
+                data["category"],
+                data.get("primary_role") or data["category"],
+                data.get("secondary_role"),
+                data.get("bowling_type"),
+                data.get("bowling_hand"),
+                data.get("batting_hand"),
+                float(data["base_price"]),
+                float(data.get("batting", 5)),
+                float(data.get("bowling", 5)),
+                int(data.get("priority", 5)),
+            ),
+        )
+        pid = cur.lastrowid
+        log_event(
+            conn,
+            "player_added",
+            f"Player {data['name']} added to pool (base {data['base_price']} pts)",
+            player_id=pid,
+            player_name=data["name"],
+        )
+        conn.commit()
+        player = row_to_dict(
+            conn.execute("SELECT * FROM players WHERE id = ?", (pid,)).fetchone()
+        )
+        conn.close()
+        return jsonify(player), 201
+    except sqlite3.IntegrityError:
+        conn.close()
+        return jsonify({"error": "Player name already exists"}), 409
+
+
+@app.route("/api/players/<int:player_id>", methods=["PUT"])
+def api_update_player(player_id):
+    data = request.get_json(force=True)
+    conn = get_db()
+    player = row_to_dict(
+        conn.execute("SELECT * FROM players WHERE id = ?", (player_id,)).fetchone()
+    )
+    if not player:
+        conn.close()
+        return jsonify({"error": "Player not found"}), 404
+    if player["is_captain"]:
+        # Allow rating edits but not status/team changes via this endpoint
+        pass
+
+    fields = [
+        "name",
+        "category",
+        "primary_role",
+        "secondary_role",
+        "bowling_type",
+        "bowling_hand",
+        "batting_hand",
+        "base_price",
+        "batting",
+        "bowling",
+        "priority",
+    ]
+    updates = []
+    values = []
+    for f in fields:
+        if f in data:
+            updates.append(f"{f} = ?")
+            val = data[f]
+            if f in ("base_price", "batting", "bowling"):
+                val = float(val)
+            elif f == "priority":
+                val = int(val)
+            values.append(val)
+
+    if not updates:
+        conn.close()
+        return jsonify({"error": "No fields to update"}), 400
+
+    values.append(player_id)
+    conn.execute(
+        f"UPDATE players SET {', '.join(updates)} WHERE id = ?", values
+    )
+    log_event(
+        conn,
+        "player_updated",
+        f"Player {data.get('name', player['name'])} updated",
+        player_id=player_id,
+        player_name=data.get("name", player["name"]),
+    )
+    conn.commit()
+    updated = row_to_dict(
+        conn.execute("SELECT * FROM players WHERE id = ?", (player_id,)).fetchone()
+    )
+    conn.close()
+    return jsonify(updated)
+
+
+@app.route("/api/players/import", methods=["POST"])
+def api_import_players():
+    """Import list of players JSON: [{name, category, base_price, ...}]"""
+    data = request.get_json(force=True)
+    players = data if isinstance(data, list) else data.get("players", [])
+    if not players:
+        return jsonify({"error": "No players provided"}), 400
+
+    conn = get_db()
+    added = 0
+    skipped = 0
+    for p in players:
+        if not p.get("name"):
+            skipped += 1
+            continue
+        try:
+            conn.execute(
+                """
+                INSERT INTO players (
+                    name, category, primary_role, secondary_role, bowling_type,
+                    bowling_hand, batting_hand, base_price, batting, bowling,
+                    priority, is_captain, status
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'available')
+                """,
+                (
+                    p["name"].strip(),
+                    p.get("category", "Basic"),
+                    p.get("primary_role") or p.get("category", "Basic"),
+                    p.get("secondary_role"),
+                    p.get("bowling_type"),
+                    p.get("bowling_hand"),
+                    p.get("batting_hand"),
+                    float(p.get("base_price", 1)),
+                    float(p.get("batting", 5)),
+                    float(p.get("bowling", 5)),
+                    int(p.get("priority", 5)),
+                ),
+            )
+            added += 1
+        except sqlite3.IntegrityError:
+            skipped += 1
+
+    log_event(conn, "import", f"Imported {added} players ({skipped} skipped)")
+    conn.commit()
+    conn.close()
+    return jsonify({"added": added, "skipped": skipped})
+
+
+# ---------------------------------------------------------------------------
+# API — Auction actions
+# ---------------------------------------------------------------------------
+
+@app.route("/api/auction/select", methods=["POST"])
+def api_select_player():
+    data = request.get_json(force=True)
+    player_id = data.get("player_id")
+    conn = get_db()
+    player = row_to_dict(
+        conn.execute("SELECT * FROM players WHERE id = ?", (player_id,)).fetchone()
+    )
+    if not player:
+        conn.close()
+        return jsonify({"error": "Player not found"}), 404
+    if player["status"] != "available":
+        conn.close()
+        return jsonify({"error": f"Player is {player['status']}"}), 400
+    if player["is_captain"]:
+        conn.close()
+        return jsonify({"error": "Captains are already assigned"}), 400
+
+    conn.execute(
+        """
+        UPDATE auction_state SET current_player_id = ?, current_bid = ?,
+               bidding_team = NULL, status = 'live' WHERE id = 1
+        """,
+        (player_id, player["base_price"]),
+    )
+    log_event(
+        conn,
+        "select",
+        f"{player['name']} up for auction — base price {player['base_price']} pts",
+        player_id=player_id,
+        player_name=player["name"],
+        bid=player["base_price"],
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/auction/bid", methods=["POST"])
+def api_place_bid():
+    data = request.get_json(force=True)
+    team_id = data.get("team_id")
+    bid = float(data.get("bid", 0))
+
+    if team_id not in TEAMS:
+        return jsonify({"error": "Invalid team"}), 400
+
+    conn = get_db()
+    auction = row_to_dict(
+        conn.execute("SELECT * FROM auction_state WHERE id = 1").fetchone()
+    )
+    if not auction or auction["status"] != "live" or not auction["current_player_id"]:
+        conn.close()
+        return jsonify({"error": "No live auction"}), 400
+
+    player = row_to_dict(
+        conn.execute(
+            "SELECT * FROM players WHERE id = ?", (auction["current_player_id"],)
+        ).fetchone()
+    )
+    stats = team_stats(conn, team_id)
+
+    if stats["slots_remaining"] <= 0:
+        conn.close()
+        return jsonify({"error": f"{stats['name']} squad is full (12/12)"}), 400
+
+    if bid > stats["remaining_budget"]:
+        conn.close()
+        return jsonify(
+            {
+                "error": (
+                    f"{stats['name']} only has {stats['remaining_budget']} pts left"
+                )
+            }
+        ), 400
+
+    current_bid = auction["current_bid"] or player["base_price"]
+    if bid < player["base_price"]:
+        conn.close()
+        return jsonify(
+            {"error": f"Bid must be at least base price ({player['base_price']} pts)"}
+        ), 400
+
+    if auction["bidding_team"] and bid <= current_bid:
+        conn.close()
+        return jsonify(
+            {"error": f"Bid must exceed current bid of {current_bid} pts"}
+        ), 400
+
+    if not auction["bidding_team"] and bid < current_bid:
+        conn.close()
+        return jsonify(
+            {"error": f"Bid must be at least {current_bid} pts"}
+        ), 400
+
+    # Leave budget for remaining slots
+    slots_after = stats["slots_remaining"] - 1
+    if slots_after > 0 and (stats["remaining_budget"] - bid) < slots_after * 0.5:
+        conn.close()
+        return jsonify(
+            {
+                "error": (
+                    f"Bid leaves insufficient budget for {slots_after} remaining slots "
+                    f"(need ≥ {slots_after * 0.5} pts reserved)"
+                )
+            }
+        ), 400
+
+    conn.execute(
+        """
+        UPDATE auction_state SET current_bid = ?, bidding_team = ? WHERE id = 1
+        """,
+        (bid, team_id),
+    )
+    log_event(
+        conn,
+        "bid",
+        f"{stats['name']} bids {bid} pts for {player['name']}",
+        player_id=player["id"],
+        player_name=player["name"],
+        team_id=team_id,
+        bid=bid,
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True, "bid": bid, "team_id": team_id})
+
+
+@app.route("/api/auction/sold", methods=["POST"])
+def api_mark_sold():
+    conn = get_db()
+    auction = row_to_dict(
+        conn.execute("SELECT * FROM auction_state WHERE id = 1").fetchone()
+    )
+    if not auction or auction["status"] != "live" or not auction["current_player_id"]:
+        conn.close()
+        return jsonify({"error": "No live auction"}), 400
+    if not auction["bidding_team"] or auction["current_bid"] is None:
+        conn.close()
+        return jsonify({"error": "No winning bid yet — place a bid first"}), 400
+
+    team_id = auction["bidding_team"]
+    bid = float(auction["current_bid"])
+    player = row_to_dict(
+        conn.execute(
+            "SELECT * FROM players WHERE id = ?", (auction["current_player_id"],)
+        ).fetchone()
+    )
+    stats = team_stats(conn, team_id)
+
+    if stats["slots_remaining"] <= 0:
+        conn.close()
+        return jsonify({"error": "Team squad is full"}), 400
+    if bid > stats["remaining_budget"]:
+        conn.close()
+        return jsonify({"error": "Winning bid exceeds remaining budget"}), 400
+
+    conn.execute(
+        """
+        UPDATE players SET status = 'sold', team_id = ?, sold_price = ?
+        WHERE id = ?
+        """,
+        (team_id, bid, player["id"]),
+    )
+    conn.execute(
+        """
+        UPDATE teams SET spent = spent + ? WHERE id = ?
+        """,
+        (bid, team_id),
+    )
+    conn.execute(
+        """
+        UPDATE auction_state SET current_player_id = NULL, current_bid = NULL,
+               bidding_team = NULL, status = 'idle' WHERE id = 1
+        """
+    )
+    log_event(
+        conn,
+        "sold",
+        f"SOLD — {player['name']} to {stats['name']} for {bid} pts",
+        player_id=player["id"],
+        player_name=player["name"],
+        team_id=team_id,
+        bid=bid,
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/auction/unsold", methods=["POST"])
+def api_mark_unsold():
+    conn = get_db()
+    auction = row_to_dict(
+        conn.execute("SELECT * FROM auction_state WHERE id = 1").fetchone()
+    )
+    if not auction or auction["status"] != "live" or not auction["current_player_id"]:
+        conn.close()
+        return jsonify({"error": "No live auction"}), 400
+
+    player = row_to_dict(
+        conn.execute(
+            "SELECT * FROM players WHERE id = ?", (auction["current_player_id"],)
+        ).fetchone()
+    )
+    conn.execute(
+        "UPDATE players SET status = 'unsold', team_id = NULL, sold_price = NULL WHERE id = ?",
+        (player["id"],),
+    )
+    conn.execute(
+        """
+        UPDATE auction_state SET current_player_id = NULL, current_bid = NULL,
+               bidding_team = NULL, status = 'idle' WHERE id = 1
+        """
+    )
+    log_event(
+        conn,
+        "unsold",
+        f"UNSOLD — {player['name']} goes unsold",
+        player_id=player["id"],
+        player_name=player["name"],
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/auction/cancel", methods=["POST"])
+def api_cancel_auction():
+    conn = get_db()
+    auction = row_to_dict(
+        conn.execute("SELECT * FROM auction_state WHERE id = 1").fetchone()
+    )
+    player_name = None
+    if auction and auction.get("current_player_id"):
+        p = row_to_dict(
+            conn.execute(
+                "SELECT name FROM players WHERE id = ?",
+                (auction["current_player_id"],),
+            ).fetchone()
+        )
+        player_name = p["name"] if p else None
+
+    conn.execute(
+        """
+        UPDATE auction_state SET current_player_id = NULL, current_bid = NULL,
+               bidding_team = NULL, status = 'idle' WHERE id = 1
+        """
+    )
+    log_event(
+        conn,
+        "cancel",
+        f"Auction cancelled for {player_name}" if player_name else "Auction cancelled",
+        player_name=player_name,
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
+def _hard_cap(remaining_budget: float, slots_remaining: int) -> float:
+    """Max spend while keeping 0.5 pts per remaining slot after purchase."""
+    slots_after = max(0, slots_remaining - 1)
+    return round(max(0.0, remaining_budget - slots_after * 0.5), 1)
+
+
+def ask_live_analysis(conn) -> dict:
+    """Full ASK captain briefing tied to live auction state + wishlist."""
+    ask = team_stats(conn, "ask")
+    nk = team_stats(conn, "nk")
+    needs = squad_needs(ask)
+    auction = row_to_dict(
+        conn.execute("SELECT * FROM auction_state WHERE id = 1").fetchone()
+    )
+    current_player = None
+    if auction and auction.get("current_player_id"):
+        current_player = row_to_dict(
+            conn.execute(
+                "SELECT * FROM players WHERE id = ?",
+                (auction["current_player_id"],),
+            ).fetchone()
+        )
+
+    wishlist_rows = conn.execute(
+        """
+        SELECT w.*, p.name, p.category, p.primary_role, p.secondary_role,
+               p.bowling_type, p.base_price, p.batting, p.bowling, p.priority,
+               p.status, p.team_id, p.sold_price, p.is_captain
+        FROM ask_wishlist w
+        JOIN players p ON p.id = w.player_id
+        ORDER BY w.want_level DESC, p.priority DESC, p.name
+        """
+    ).fetchall()
+
+    targets = []
+    for row in wishlist_rows:
+        w = row_to_dict(row)
+        player = {
+            "id": w["player_id"],
+            "name": w["name"],
+            "category": w["category"],
+            "primary_role": w["primary_role"],
+            "secondary_role": w["secondary_role"],
+            "bowling_type": w["bowling_type"],
+            "base_price": w["base_price"],
+            "batting": w["batting"],
+            "bowling": w["bowling"],
+            "priority": w["priority"],
+            "status": w["status"],
+            "team_id": w["team_id"],
+            "sold_price": w["sold_price"],
+            "is_captain": w["is_captain"],
+        }
+        hard_cap = _hard_cap(ask["remaining_budget"], ask["slots_remaining"])
+        personal_max = w["max_bid"] if w["max_bid"] is not None else None
+        effective_max = hard_cap
+        if personal_max is not None:
+            effective_max = min(hard_cap, float(personal_max))
+
+        action = "WATCH"
+        reasons = []
+        if player["status"] == "sold":
+            if player["team_id"] == "ask":
+                action = "SECURED"
+                reasons.append("Already in your ASK squad")
+            else:
+                action = "LOST"
+                reasons.append(
+                    f"Gone to {TEAMS.get(player['team_id'], {}).get('name', player['team_id'])} "
+                    f"for {player['sold_price']} pts"
+                )
+        elif player["status"] == "unsold":
+            action = "GONE"
+            reasons.append("Marked unsold — no longer in pool")
+        elif ask["slots_remaining"] <= 0:
+            action = "PASS"
+            reasons.append("ASK squad is full")
+        elif player["base_price"] > ask["remaining_budget"]:
+            action = "PASS"
+            reasons.append("Base price exceeds remaining ASK budget")
+        elif effective_max < player["base_price"]:
+            action = "PASS"
+            reasons.append("Budget runway / max bid too low for base price")
+        else:
+            # Fit vs squad needs
+            cat = player["category"]
+            fit = 0.0
+            if cat == "Batter":
+                fit = needs["batting"]
+                if needs["batting"] >= 2:
+                    reasons.append("Fills ASK batting gap")
+            elif cat == "Bowler":
+                fit = needs["bowling"]
+                if needs["bowling"] >= 2:
+                    reasons.append("Fills ASK bowling gap")
+            elif cat == "All-rounder":
+                fit = needs["allrounder"] + 0.5 * max(needs["batting"], needs["bowling"])
+                reasons.append("Dual value for ASK balance")
+            else:
+                fit = needs["budget_pressure"]
+                reasons.append("Budget-friendly squad filler")
+
+            # Opponent may also want this role
+            nk_needs = squad_needs(nk)
+            contest = 0.0
+            if cat == "Batter" and nk_needs["batting"] >= 2:
+                contest = 1.5
+                reasons.append("NK also needs batting — expect competition")
+            elif cat == "Bowler" and nk_needs["bowling"] >= 2:
+                contest = 1.5
+                reasons.append("NK also needs bowling — expect competition")
+            elif cat == "All-rounder" and nk_needs["allrounder"] >= 1:
+                contest = 1.2
+                reasons.append("NK may chase all-rounders too")
+
+            want = w["want_level"]
+            if want >= 8 and fit >= 1:
+                action = "FIGHT"
+                reasons.append("High want + strong squad fit — bid up to max")
+            elif want >= 7:
+                action = "FIGHT"
+                reasons.append("Priority target — compete within max bid")
+            elif want >= 5 and fit >= 1.5:
+                action = "FIGHT"
+                reasons.append("Solid fit for current ASK gaps")
+            elif contest >= 1.5 and want >= 6:
+                action = "FIGHT"
+                reasons.append("Compete early before NK drives price up")
+            else:
+                action = "WATCH"
+                reasons.append("Track price — jump only if value stays under max")
+
+            if needs["budget_pressure"] >= 2 and player["base_price"] > 2:
+                if action == "FIGHT" and want < 8:
+                    action = "WATCH"
+                    reasons.append("Budget tight — only stretch for elite targets")
+
+        is_live = bool(
+            current_player
+            and current_player["id"] == player["id"]
+            and auction
+            and auction.get("status") == "live"
+        )
+        live_advice = None
+        if is_live:
+            bid = float(auction.get("current_bid") or player["base_price"])
+            leading = auction.get("bidding_team")
+            if action in ("LOST", "SECURED", "GONE", "PASS"):
+                live_advice = "Do not bid"
+            elif bid > effective_max:
+                live_advice = f"STOP — bid {bid} exceeds your max {effective_max}"
+                action = "PASS"
+            elif leading == "ask":
+                live_advice = f"You lead at {bid} pts — hold unless NK overbids under {effective_max}"
+            elif leading == "nk":
+                if bid + 0.5 <= effective_max:
+                    live_advice = (
+                        f"NK leads at {bid} — counter up to {effective_max} "
+                        f"(next step ~{bid + 0.5})"
+                    )
+                    if action == "WATCH":
+                        action = "FIGHT"
+                else:
+                    live_advice = f"Let NK have them — next bid would breach max {effective_max}"
+                    action = "PASS"
+            else:
+                live_advice = (
+                    f"Open at base {player['base_price']} — ceiling {effective_max} pts"
+                )
+
+        targets.append(
+            {
+                "wishlist_id": w["id"],
+                "want_level": w["want_level"],
+                "max_bid": personal_max,
+                "notes": w["notes"],
+                "player": player,
+                "hard_cap": hard_cap,
+                "effective_max": effective_max,
+                "action": action,
+                "reasons": reasons,
+                "is_live": is_live,
+                "live_advice": live_advice,
+            }
+        )
+
+    # Best available pool picks beyond wishlist (engine)
+    engine = recommend_players(conn, "ask", limit=6)
+    # Annotate which engine picks are already on wishlist
+    wish_ids = {t["player"]["id"] for t in targets}
+    for e in engine:
+        e["on_wishlist"] = e["player"]["id"] in wish_ids
+        e["hard_cap"] = _hard_cap(ask["remaining_budget"], ask["slots_remaining"])
+
+    # Live player briefing if someone is on the block
+    live_brief = None
+    if current_player and auction and auction.get("status") == "live":
+        on_list = next(
+            (t for t in targets if t["player"]["id"] == current_player["id"]), None
+        )
+        hard_cap = _hard_cap(ask["remaining_budget"], ask["slots_remaining"])
+        bid = float(auction.get("current_bid") or current_player["base_price"])
+        if on_list:
+            live_brief = {
+                "player": current_player,
+                "on_wishlist": True,
+                "action": on_list["action"],
+                "advice": on_list["live_advice"],
+                "effective_max": on_list["effective_max"],
+                "current_bid": bid,
+                "leading": auction.get("bidding_team"),
+            }
+        else:
+            # Quick fit for non-wishlist live player
+            cat = current_player["category"]
+            fit_note = []
+            if cat == "Batter" and needs["batting"] >= 2:
+                fit_note.append("ASK still needs batting")
+            if cat == "Bowler" and needs["bowling"] >= 2:
+                fit_note.append("ASK still needs bowling")
+            if cat == "All-rounder":
+                fit_note.append("All-rounder can patch dual gaps")
+            action = "WATCH"
+            if current_player["base_price"] > ask["remaining_budget"] or hard_cap < current_player["base_price"]:
+                action = "PASS"
+                fit_note.append("Not affordable within runway")
+            elif fit_note and bid <= hard_cap:
+                action = "WATCH"
+                fit_note.append(f"Optional — ceiling {hard_cap} pts")
+            live_brief = {
+                "player": current_player,
+                "on_wishlist": False,
+                "action": action,
+                "advice": "; ".join(fit_note) if fit_note else "Not on your list — only bid if clear value",
+                "effective_max": hard_cap,
+                "current_bid": bid,
+                "leading": auction.get("bidding_team"),
+            }
+
+    avg_left = (
+        round(ask["remaining_budget"] / ask["slots_remaining"], 2)
+        if ask["slots_remaining"]
+        else 0
+    )
+
+    return {
+        "ask": ask,
+        "nk": nk,
+        "needs": needs,
+        "nk_needs": squad_needs(nk),
+        "budget_plan": {
+            "remaining": ask["remaining_budget"],
+            "slots_remaining": ask["slots_remaining"],
+            "avg_per_slot": avg_left,
+            "hard_cap_next": _hard_cap(ask["remaining_budget"], ask["slots_remaining"]),
+        },
+        "targets": targets,
+        "engine_picks": engine,
+        "live_brief": live_brief,
+        "auction": auction,
+    }
+
+
+@app.route("/api/ask/briefing")
+def api_ask_briefing():
+    conn = get_db()
+    data = ask_live_analysis(conn)
+    # Slim team payloads for client (keep players)
+    conn.close()
+    return jsonify(data)
+
+
+@app.route("/api/ask/wishlist", methods=["GET"])
+def api_ask_wishlist_get():
+    conn = get_db()
+    rows = conn.execute(
+        """
+        SELECT w.id, w.player_id, w.want_level, w.max_bid, w.notes, w.created_at,
+               p.name, p.category, p.base_price, p.status, p.team_id, p.batting, p.bowling
+        FROM ask_wishlist w
+        JOIN players p ON p.id = w.player_id
+        ORDER BY w.want_level DESC, p.name
+        """
+    ).fetchall()
+    conn.close()
+    return jsonify([row_to_dict(r) for r in rows])
+
+
+@app.route("/api/ask/wishlist", methods=["POST"])
+def api_ask_wishlist_add():
+    data = request.get_json(force=True)
+    player_id = data.get("player_id")
+    if not player_id:
+        return jsonify({"error": "player_id required"}), 400
+    want_level = int(data.get("want_level", 5))
+    want_level = max(1, min(10, want_level))
+    max_bid = data.get("max_bid")
+    max_bid = float(max_bid) if max_bid not in (None, "") else None
+    notes = (data.get("notes") or "").strip() or None
+
+    conn = get_db()
+    player = row_to_dict(
+        conn.execute("SELECT * FROM players WHERE id = ?", (player_id,)).fetchone()
+    )
+    if not player:
+        conn.close()
+        return jsonify({"error": "Player not found"}), 404
+    if player.get("is_captain"):
+        conn.close()
+        return jsonify({"error": "Captains are already assigned"}), 400
+
+    existing = conn.execute(
+        "SELECT id FROM ask_wishlist WHERE player_id = ?", (player_id,)
+    ).fetchone()
+    if existing:
+        conn.execute(
+            """
+            UPDATE ask_wishlist SET want_level = ?, max_bid = ?, notes = ?
+            WHERE player_id = ?
+            """,
+            (want_level, max_bid, notes, player_id),
+        )
+        conn.commit()
+        wid = existing["id"]
+    else:
+        cur = conn.execute(
+            """
+            INSERT INTO ask_wishlist (player_id, want_level, max_bid, notes, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (player_id, want_level, max_bid, notes, _now()),
+        )
+        conn.commit()
+        wid = cur.lastrowid
+
+    row = row_to_dict(
+        conn.execute(
+            """
+            SELECT w.*, p.name, p.category, p.base_price, p.status
+            FROM ask_wishlist w JOIN players p ON p.id = w.player_id
+            WHERE w.id = ?
+            """,
+            (wid,),
+        ).fetchone()
+    )
+    conn.close()
+    return jsonify(row), 201
+
+
+@app.route("/api/ask/wishlist/<int:wishlist_id>", methods=["PUT"])
+def api_ask_wishlist_update(wishlist_id):
+    data = request.get_json(force=True)
+    conn = get_db()
+    row = conn.execute(
+        "SELECT * FROM ask_wishlist WHERE id = ?", (wishlist_id,)
+    ).fetchone()
+    if not row:
+        conn.close()
+        return jsonify({"error": "Not on wishlist"}), 404
+
+    want_level = data.get("want_level")
+    max_bid = data.get("max_bid")
+    notes = data.get("notes")
+
+    fields = []
+    values = []
+    if want_level is not None:
+        fields.append("want_level = ?")
+        values.append(max(1, min(10, int(want_level))))
+    if "max_bid" in data:
+        fields.append("max_bid = ?")
+        values.append(float(max_bid) if max_bid not in (None, "") else None)
+    if "notes" in data:
+        fields.append("notes = ?")
+        values.append((notes or "").strip() or None)
+
+    if not fields:
+        conn.close()
+        return jsonify({"error": "No fields"}), 400
+
+    values.append(wishlist_id)
+    conn.execute(
+        f"UPDATE ask_wishlist SET {', '.join(fields)} WHERE id = ?", values
+    )
+    conn.commit()
+    updated = row_to_dict(
+        conn.execute("SELECT * FROM ask_wishlist WHERE id = ?", (wishlist_id,)).fetchone()
+    )
+    conn.close()
+    return jsonify(updated)
+
+
+@app.route("/api/ask/wishlist/<int:wishlist_id>", methods=["DELETE"])
+def api_ask_wishlist_delete(wishlist_id):
+    conn = get_db()
+    conn.execute("DELETE FROM ask_wishlist WHERE id = ?", (wishlist_id,))
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/compare")
+def api_compare():
+    conn = get_db()
+    nk = team_stats(conn, "nk")
+    ask = team_stats(conn, "ask")
+    conn.close()
+    # Strip full player objects for lighter payload optional — keep them
+    return jsonify({"nk": nk, "ask": ask})
+
+
+@app.route("/api/history")
+def api_history():
+    conn = get_db()
+    rows = [
+        row_to_dict(r)
+        for r in conn.execute(
+            "SELECT * FROM auction_history ORDER BY id DESC LIMIT 100"
+        ).fetchall()
+    ]
+    conn.close()
+    return jsonify(rows)
+
+
+@app.route("/api/reset", methods=["POST"])
+@require_admin
+def api_reset():
+    """Reset auction data only — preserves user access accounts."""
+    conn = get_db()
+    conn.executescript(
+        """
+        DELETE FROM ask_wishlist;
+        DELETE FROM auction_history;
+        DELETE FROM players;
+        DELETE FROM teams;
+        DELETE FROM auction_state;
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    # Re-seed teams/players without wiping users table
+    conn = get_db()
+    cur = conn.cursor()
+    for t in TEAMS.values():
+        cur.execute(
+            """
+            INSERT INTO teams (id, name, short, captain, captain_budget,
+                               auction_budget, spent, max_players, color)
+            VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
+            """,
+            (
+                t["id"],
+                t["name"],
+                t["short"],
+                t["captain"],
+                t["captain_budget"],
+                t["auction_budget"],
+                t["max_players"],
+                t["color"],
+            ),
+        )
+
+    for p in SEED_PLAYERS:
+        status = "available"
+        team_id = None
+        sold_price = None
+        if p.get("is_captain"):
+            status = "sold"
+            team_id = p["captain_team"]
+            sold_price = CAPTAIN_BUDGET
+        cur.execute(
+            """
+            INSERT INTO players (
+                name, category, primary_role, secondary_role, bowling_type,
+                bowling_hand, batting_hand, base_price, batting, bowling,
+                priority, is_captain, status, team_id, sold_price
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                p["name"],
+                p["category"],
+                p.get("primary_role"),
+                p.get("secondary_role"),
+                p.get("bowling_type"),
+                p.get("bowling_hand"),
+                p.get("batting_hand"),
+                p["base_price"],
+                p["batting"],
+                p["bowling"],
+                p["priority"],
+                1 if p.get("is_captain") else 0,
+                status,
+                team_id,
+                sold_price,
+            ),
+        )
+        if p.get("is_captain"):
+            cur.execute(
+                """
+                INSERT INTO auction_history (ts, event_type, player_id, player_name,
+                                             team_id, bid, message)
+                VALUES (?, 'captain', NULL, ?, ?, ?, ?)
+                """,
+                (
+                    _now(),
+                    p["name"],
+                    team_id,
+                    CAPTAIN_BUDGET,
+                    f"{p['name']} locked as captain of {TEAMS[team_id]['name']} "
+                    f"({CAPTAIN_BUDGET:.0f} pts captain budget)",
+                ),
+            )
+
+    cur.execute(
+        """
+        INSERT INTO auction_state (id, current_player_id, current_bid, bidding_team, status)
+        VALUES (1, NULL, NULL, NULL, 'idle')
+        """
+    )
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True, "message": "Auction reset (user access preserved)"})
+
+
+# ---------------------------------------------------------------------------
+# Boot
+# ---------------------------------------------------------------------------
+
+init_db()
+
+
+def create_app():
+    return app
+
+
+if __name__ == "__main__":
+    from waitress import serve as waitress_serve
+
+    print("\n  Cricket Auction Management")
+    print("  Northern Knights (Mathesh) vs Agra Super Kings (Viswesh)")
+    print(f"  Auction floor:   http://127.0.0.1:{PORT}")
+    print(f"  ASK Captain Desk: http://127.0.0.1:{PORT}/ask")
+    print(f"  Access admin:    http://127.0.0.1:{PORT}/access")
+    print("  Background service: ./service.sh start|stop|status\n")
+    waitress_serve(app, host="0.0.0.0", port=PORT, threads=8)

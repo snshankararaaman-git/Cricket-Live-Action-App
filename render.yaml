@@ -1,0 +1,18 @@
+# Deploy on Render: https://render.com — New → Blueprint
+services:
+  - type: web
+    name: cricket-auction
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python serve.py
+    healthCheckPath: /health
+    envVars:
+      - key: AUCTION_SECRET
+        generateValue: true
+      - key: FORCE_HTTPS
+        value: "1"
+      - key: DATA_DIR
+        value: /opt/render/project/src/data
+      - key: BOOTSTRAP_PATH
+        value: /opt/render/project/src/data/access_bootstrap.json

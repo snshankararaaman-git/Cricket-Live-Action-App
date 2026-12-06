@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ASK Captain Desk — Viswesh</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/style.css" />
+  <link rel="stylesheet" href="/static/css/ask.css" />
+</head>
+<body class="ask-body">
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="ask-glow" aria-hidden="true"></div>
+
+  <header class="topbar ask-topbar">
+    <div class="brand">
+      <div class="brand-mark ask-mark">
+        <span class="brand-stump"></span>
+        <span class="brand-ball ask-ball"></span>
+      </div>
+      <div>
+        <h1 class="brand-title ask-title">ASK CAPTAIN DESK</h1>
+        <p class="brand-sub">Viswesh · Agra Super Kings · Live auction intel</p>
+      </div>
+    </div>
+    <div class="ask-live-pill" id="headerLive">Syncing…</div>
+    <div class="top-actions">
+      <span class="user-chip" id="userChip">…</span>
+      <a class="btn btn-ghost" href="/">← Auction Floor</a>
+      <a class="btn btn-ghost" href="/access" data-admin-only>Access</a>
+      <button class="btn btn-ghost" id="btnLogout">Logout</button>
+    </div>
+  </header>
+
+  <main class="main ask-main">
+    <!-- Live alert -->
+    <section class="live-alert panel hidden" id="liveAlert"></section>
+
+    <!-- Budget + gaps -->
+    <section class="ask-stats">
+      <article class="panel ask-stat-card">
+        <span class="stat-label">ASK Budget Left</span>
+        <strong class="stat-value mono accent-gold" id="askRem">—</strong>
+        <span class="stat-foot" id="askSlots">— slots</span>
+      </article>
+      <article class="panel ask-stat-card">
+        <span class="stat-label">Avg / Remaining Slot</span>
+        <strong class="stat-value mono" id="askAvg">—</strong>
+        <span class="stat-foot">Keep runway healthy</span>
+      </article>
+      <article class="panel ask-stat-card">
+        <span class="stat-label">Next Bid Ceiling</span>
+        <strong class="stat-value mono accent-gold" id="askCap">—</strong>
+        <span class="stat-foot">After reserving 0.5/slot</span>
+      </article>
+      <article class="panel ask-stat-card wide">
+        <span class="stat-label">Squad Gaps vs NK</span>
+        <div class="gap-row" id="gapRow"></div>
+      </article>
+    </section>
+
+    <div class="ask-layout">
+      <!-- Wishlist builder -->
+      <section class="panel wishlist-builder">
+        <header class="panel-head">
+          <h2>My Target List</h2>
+          <span class="chip gold">Add who you want</span>
+        </header>
+        <p class="desk-hint">
+          Mark players you want for ASK. Set want level (1–10) and optional max bid.
+          The desk watches the live auction and tells you FIGHT / WATCH / PASS.
+        </p>
+        <div class="add-target-row" data-writer-only>
+          <select id="targetSelect"></select>
+          <input type="number" id="wantLevel" min="1" max="10" value="8" title="Want level" />
+          <input type="number" id="maxBid" step="0.5" min="0" placeholder="Max bid" title="Your max bid" />
+          <input type="text" id="targetNotes" placeholder="Note (optional)" />
+          <button class="btn btn-ask" id="btnAddTarget">Add Target</button>
+        </div>
+        <div class="target-list" id="targetList"></div>
+      </section>
+
+      <!-- Side intel -->
+      <aside class="ask-side">
+        <article class="panel">
+          <header class="panel-head">
+            <h2>ASK Squad</h2>
+          </header>
+          <ul class="squad-list" id="askSquadList"></ul>
+        </article>
+        <article class="panel">
+          <header class="panel-head">
+            <h2>NK Threat Board</h2>
+          </header>
+          <div id="nkBoard"></div>
+          <ul class="squad-list" id="nkSquadList"></ul>
+        </article>
+      </aside>
+    </div>
+
+    <!-- Engine alternatives -->
+    <section class="panel engine-panel">
+      <header class="panel-head">
+        <h2>Best Available for ASK</h2>
+        <span class="chip gold">Live pool analysis</span>
+      </header>
+      <p class="desk-hint">
+        Ranked by ASK needs, affordability, opponent composition, and value — use these if your targets go expensive or get taken.
+      </p>
+      <div class="engine-grid" id="engineGrid"></div>
+    </section>
+  </main>
+
+  <div class="toast-host" id="toastHost"></div>
+  <script src="/static/js/auth.js"></script>
+  <script src="/static/js/ask.js"></script>
+</body>
+</html>

@@ -1,0 +1,285 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cricket Auction — NK vs ASK</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/css/style.css" />
+</head>
+<body>
+  <div class="bg-grid" aria-hidden="true"></div>
+  <div class="bg-glow" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">
+        <span class="brand-stump"></span>
+        <span class="brand-ball"></span>
+      </div>
+      <div>
+        <h1 class="brand-title">AUCTION ARENA</h1>
+        <p class="brand-sub">2026–27 · Live Player Auction</p>
+      </div>
+    </div>
+    <nav class="nav-tabs" id="navTabs">
+      <button class="nav-tab active" data-view="dashboard">Dashboard</button>
+      <button class="nav-tab" data-view="auction">Live Auction</button>
+      <button class="nav-tab" data-view="players">Players</button>
+      <button class="nav-tab" data-view="compare">Compare</button>
+    </nav>
+    <div class="top-actions">
+      <span class="user-chip" id="userChip">…</span>
+      <a class="btn btn-ask" href="/ask" title="ASK captain strategy cockpit">ASK Desk</a>
+      <a class="btn btn-ghost" href="/access" data-admin-only>Access</a>
+      <button class="btn btn-ghost" id="btnReset" data-admin-only title="Reset auction">Reset</button>
+      <button class="btn btn-ghost" id="btnLogout">Logout</button>
+    </div>
+  </header>
+
+  <main class="main">
+    <!-- DASHBOARD -->
+    <section class="view active" id="view-dashboard">
+      <div class="hero-strip">
+        <div class="vs-block">
+          <div class="team-pill nk">
+            <span class="team-abbr">NK</span>
+            <div>
+              <strong id="dashNkName">Northern Knights</strong>
+              <span>Captain · Mathesh</span>
+            </div>
+          </div>
+          <div class="vs-badge">
+            <span class="vs-pulse"></span>
+            VS
+          </div>
+          <div class="team-pill ask">
+            <span class="team-abbr">ASK</span>
+            <div>
+              <strong id="dashAskName">Agra Super Kings</strong>
+              <span>Captain · Viswesh</span>
+            </div>
+          </div>
+        </div>
+        <div class="live-counts" id="liveCounts"></div>
+      </div>
+
+      <div class="dash-grid">
+        <article class="panel team-card nk" id="cardNk">
+          <header class="panel-head">
+            <h2>Northern Knights</h2>
+            <span class="chip">Mathesh · 30 pts</span>
+          </header>
+          <div class="stat-row">
+            <div class="stat">
+              <span class="stat-label">Auction Budget</span>
+              <span class="stat-value mono" id="nkBudget">120</span>
+            </div>
+            <div class="stat">
+              <span class="stat-label">Remaining</span>
+              <span class="stat-value mono accent" id="nkRemaining">120</span>
+            </div>
+            <div class="stat">
+              <span class="stat-label">Squad</span>
+              <span class="stat-value mono" id="nkSlots">1/12</span>
+            </div>
+          </div>
+          <div class="meter">
+            <div class="meter-fill nk" id="nkMeter" style="width:0%"></div>
+          </div>
+          <div class="mini-stats" id="nkMini"></div>
+          <ul class="squad-list" id="nkSquad"></ul>
+        </article>
+
+        <article class="panel team-card ask" id="cardAsk">
+          <header class="panel-head">
+            <h2>Agra Super Kings</h2>
+            <span class="chip gold">Viswesh · 30 pts</span>
+          </header>
+          <div class="stat-row">
+            <div class="stat">
+              <span class="stat-label">Auction Budget</span>
+              <span class="stat-value mono" id="askBudget">120</span>
+            </div>
+            <div class="stat">
+              <span class="stat-label">Remaining</span>
+              <span class="stat-value mono accent-gold" id="askRemaining">120</span>
+            </div>
+            <div class="stat">
+              <span class="stat-label">Squad</span>
+              <span class="stat-value mono" id="askSlots">1/12</span>
+            </div>
+          </div>
+          <div class="meter">
+            <div class="meter-fill ask" id="askMeter" style="width:0%"></div>
+          </div>
+          <div class="mini-stats" id="askMini"></div>
+          <ul class="squad-list" id="askSquad"></ul>
+        </article>
+
+        <article class="panel activity-panel">
+          <header class="panel-head">
+            <h2>Live Activity</h2>
+            <span class="live-dot">LIVE</span>
+          </header>
+          <div class="activity-feed" id="activityFeed"></div>
+        </article>
+      </div>
+    </section>
+
+    <!-- LIVE AUCTION -->
+    <section class="view" id="view-auction">
+      <div class="auction-layout">
+        <div class="auction-stage panel">
+          <div class="stage-header">
+            <h2>Live Auction Floor</h2>
+            <span class="status-pill" id="auctionStatus">IDLE</span>
+          </div>
+
+          <div class="bid-arena" id="bidArena">
+            <div class="empty-stage" id="emptyStage">
+              <p>Select a player from the pool to start bidding</p>
+            </div>
+            <div class="live-player hidden" id="livePlayer">
+              <div class="lp-category" id="lpCategory"></div>
+              <h3 class="lp-name" id="lpName"></h3>
+              <div class="lp-meta" id="lpMeta"></div>
+              <div class="lp-ratings" id="lpRatings"></div>
+              <div class="bid-display">
+                <div class="bid-block">
+                  <span>Current Bid</span>
+                  <strong class="bid-amount mono" id="lpBid">0</strong>
+                  <span class="bid-unit">PTS</span>
+                </div>
+                <div class="bid-block leading">
+                  <span>Leading</span>
+                  <strong id="lpTeam">—</strong>
+                </div>
+              </div>
+          <div class="bid-controls" data-writer-only>
+            <div class="bid-input-row">
+              <label>Bid Amount</label>
+              <input type="number" id="bidInput" step="0.5" min="0" />
+              <div class="quick-bids" id="quickBids"></div>
+            </div>
+            <div class="team-bid-row">
+              <button class="btn btn-nk" id="bidNk">Bid · Northern Knights</button>
+              <button class="btn btn-ask" id="bidAsk">Bid · Agra Super Kings</button>
+            </div>
+            <div class="resolve-row">
+              <button class="btn btn-sold" id="btnSold">SOLD</button>
+              <button class="btn btn-unsold" id="btnUnsold">UNSOLD</button>
+              <button class="btn btn-ghost" id="btnCancel">Cancel</button>
+            </div>
+          </div>
+            </div>
+          </div>
+        </div>
+
+        <aside class="panel pool-panel">
+          <header class="panel-head">
+            <h2>Available Pool</h2>
+            <input type="search" id="poolSearch" placeholder="Search players…" />
+          </header>
+          <div class="pool-filters" id="poolFilters">
+            <button class="filter-chip active" data-cat="all">All</button>
+            <button class="filter-chip" data-cat="Batter">Batters</button>
+            <button class="filter-chip" data-cat="Bowler">Bowlers</button>
+            <button class="filter-chip" data-cat="All-rounder">All-rounders</button>
+            <button class="filter-chip" data-cat="Basic">Basic</button>
+          </div>
+          <div class="player-pool" id="playerPool"></div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- PLAYERS -->
+    <section class="view" id="view-players">
+      <div class="players-toolbar">
+        <h2>Player Management</h2>
+        <div class="toolbar-actions" data-writer-only>
+          <button class="btn btn-primary" id="btnAddPlayer">+ Add Player</button>
+          <button class="btn btn-ghost" id="btnImport">Import JSON</button>
+        </div>
+      </div>
+      <div class="players-table-wrap panel">
+        <table class="players-table" id="playersTable">
+          <thead>
+            <tr>
+              <th>Name</th>
+              <th>Category</th>
+              <th>Roles</th>
+              <th>Base</th>
+              <th>Bat</th>
+              <th>Bowl</th>
+              <th>Priority</th>
+              <th>Status</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="playersTbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- COMPARE -->
+    <section class="view" id="view-compare">
+      <h2 class="compare-title">Team Comparison</h2>
+      <div class="compare-grid" id="compareGrid"></div>
+    </section>
+  </main>
+
+  <!-- Toast -->
+  <div class="toast-host" id="toastHost"></div>
+
+  <!-- Modal: Add / Edit Player -->
+  <dialog class="modal" id="playerModal">
+    <form method="dialog" id="playerForm" class="modal-card">
+      <h3 id="modalTitle">Add Player</h3>
+      <input type="hidden" id="editPlayerId" />
+      <div class="form-grid">
+        <label>Name <input name="name" id="fName" required /></label>
+        <label>Category
+          <select name="category" id="fCategory">
+            <option>Batter</option>
+            <option>Bowler</option>
+            <option>All-rounder</option>
+            <option>Basic</option>
+          </select>
+        </label>
+        <label>Primary Role <input id="fPrimary" /></label>
+        <label>Secondary Role <input id="fSecondary" /></label>
+        <label>Bowling Type <input id="fBowlType" /></label>
+        <label>Bowling Hand <input id="fBowlHand" /></label>
+        <label>Batting Hand <input id="fBatHand" /></label>
+        <label>Base Price <input type="number" step="0.5" id="fBase" required /></label>
+        <label>Batting (0–10) <input type="number" step="0.5" min="0" max="10" id="fBat" value="5" /></label>
+        <label>Bowling (0–10) <input type="number" step="0.5" min="0" max="10" id="fBowl" value="5" /></label>
+        <label>Priority (1–10) <input type="number" min="1" max="10" id="fPriority" value="5" /></label>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="modalCancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="modalSave">Save</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal: Import -->
+  <dialog class="modal" id="importModal">
+    <form method="dialog" class="modal-card">
+      <h3>Import Players (JSON)</h3>
+      <p class="hint">Paste an array of player objects with at least <code>name</code>, <code>category</code>, <code>base_price</code>.</p>
+      <textarea id="importText" rows="10" placeholder='[{"name":"Player X","category":"Batter","base_price":2,"batting":7,"bowling":3,"priority":5}]'></textarea>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-ghost" id="importCancel">Cancel</button>
+        <button type="submit" class="btn btn-primary" id="importSave">Import</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/static/js/auth.js"></script>
+  <script src="/static/js/app.js"></script>
+</body>
+</html>

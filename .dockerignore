@@ -1,0 +1,10 @@
+venv
+.venv
+__pycache__
+*.pyc
+data/auction.db
+data/auction.pid
+data/auction.log
+data/secret.key
+.git
+*.pdf
