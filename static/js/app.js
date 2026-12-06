@@ -282,8 +282,8 @@ function renderPool() {
 document.getElementById("playerPool").addEventListener("click", async (e) => {
   const card = e.target.closest(".player-card");
   if (!card) return;
-  if (!AuctionAuth.isAdmin()) {
-    toast("Only admin can run the live auction", "error");
+  if (!AuctionAuth.canWrite()) {
+    toast("Viewer mode — ask an admin for writer access to bid", "error");
     return;
   }
   try {

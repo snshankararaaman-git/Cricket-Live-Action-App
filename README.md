@@ -55,8 +55,8 @@ No need to keep Terminal open after `./service.sh start`.
 | Role | Can do |
 |------|--------|
 | **viewer** | Watch auction + ASK desk (read-only) |
-| **writer** | Bid, sell, manage players, edit wishlist |
-| **admin** | Writer + invite users + reset auction |
+| **writer** | Select players, place bids, manage players, ASK wishlist |
+| **admin** | Writer + **Sold / Unsold / Cancel / Undo** + invite users + reset |
 
 **Primary admin**
 

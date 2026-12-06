@@ -784,15 +784,13 @@ def _suggested_max_bid(player, remaining_budget, slots_remaining) -> float:
 # ---------------------------------------------------------------------------
 
 PUBLIC_ENDPOINTS = frozenset({"login", "api_login", "static", "health"})
+# Admin-only writes (Sold/Unsold/Undo/users/reset). Bidding is writer+admin.
 ADMIN_WRITE_ENDPOINTS = frozenset(
     {
         "api_reset",
         "api_users_create",
         "api_users_update",
         "api_users_delete",
-        # Live auction floor — admin only
-        "api_select_player",
-        "api_place_bid",
         "api_mark_sold",
         "api_mark_unsold",
         "api_cancel_auction",
@@ -822,7 +820,7 @@ def access_gate():
             if not is_admin(user):
                 return jsonify(
                     {
-                        "error": "Admin only — auction controls are restricted to admin",
+                        "error": "Admin only — Sold / Unsold / Undo / Access are admin actions",
                         "code": "forbidden",
                     }
                 ), 403
@@ -1292,7 +1290,7 @@ def api_import_players():
 # ---------------------------------------------------------------------------
 
 @app.route("/api/auction/select", methods=["POST"])
-@require_admin
+@require_writer
 def api_select_player():
     data = request.get_json(force=True)
     player_id = data.get("player_id")
@@ -1331,7 +1329,7 @@ def api_select_player():
 
 
 @app.route("/api/auction/bid", methods=["POST"])
-@require_admin
+@require_writer
 def api_place_bid():
     data = request.get_json(force=True)
     team_id = data.get("team_id")
