@@ -43,7 +43,7 @@ CORS(app, supports_credentials=True)
 
 CAPTAIN_BUDGET = 30.0
 AUCTION_BUDGET = 120.0
-MAX_PLAYERS = 12
+MAX_PLAYERS = 13
 # PaaS platforms inject PORT; local default 5050
 PORT = int(os.environ.get("PORT") or os.environ.get("AUCTION_PORT") or "5050")
 
@@ -156,6 +156,14 @@ def init_db():
             notes TEXT,
             created_at TEXT NOT NULL,
             FOREIGN KEY (player_id) REFERENCES players(id)
+        );
+
+        CREATE TABLE IF NOT EXISTS spin_wheel_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            label TEXT NOT NULL,
+            color TEXT,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
         );
 
         CREATE TABLE IF NOT EXISTS users (
@@ -280,6 +288,21 @@ def init_db():
             """
         )
         conn.commit()
+
+    # Squad size 13 (including captain); keep teams table in sync
+    conn.execute("UPDATE teams SET max_players = ?", (MAX_PLAYERS,))
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS spin_wheel_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            label TEXT NOT NULL,
+            color TEXT,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.commit()
 
     _ensure_bootstrap_admin(conn)
     conn.close()
@@ -768,9 +791,7 @@ def recommend_players(conn, team_id: str, limit: int = 5) -> list:
 def _suggested_max_bid(player, remaining_budget, slots_remaining) -> float:
     base = player["base_price"]
     quality = (player["batting"] + player["bowling"]) / 2
-    # Cap so remaining slots can still be filled at ~0.5 min
-    slots_after = max(0, slots_remaining - 1)
-    hard_cap = remaining_budget - slots_after * 0.5
+    hard_cap = float(remaining_budget or 0)
     soft = base + (quality / 10) * max(1, base) * 1.5
     return round(max(base, min(hard_cap, soft)), 1)
 
@@ -1355,7 +1376,9 @@ def api_place_bid():
 
     if stats["slots_remaining"] <= 0:
         conn.close()
-        return jsonify({"error": f"{stats['name']} squad is full (12/12)"}), 400
+        return jsonify(
+            {"error": f"{stats['name']} squad is full ({MAX_PLAYERS}/{MAX_PLAYERS})"}
+        ), 400
 
     if bid > stats["remaining_budget"]:
         conn.close()
@@ -1386,18 +1409,7 @@ def api_place_bid():
             {"error": f"Bid must be at least {current_bid} pts"}
         ), 400
 
-    # Leave budget for remaining slots
-    slots_after = stats["slots_remaining"] - 1
-    if slots_after > 0 and (stats["remaining_budget"] - bid) < slots_after * 0.5:
-        conn.close()
-        return jsonify(
-            {
-                "error": (
-                    f"Bid leaves insufficient budget for {slots_after} remaining slots "
-                    f"(need ≥ {slots_after * 0.5} pts reserved)"
-                )
-            }
-        ), 400
+    # Teams may bid up to their full remaining budget (no slot reserve)
 
     conn.execute(
         """
@@ -1417,6 +1429,98 @@ def api_place_bid():
     conn.commit()
     conn.close()
     return jsonify({"ok": True, "bid": bid, "team_id": team_id})
+
+
+def _bid_step(amount: float) -> float:
+    """League bid increments: ≤5 → 2.5, ≤10 → 0.5, else → 1."""
+    a = float(amount or 0)
+    if a <= 5:
+        return 2.5
+    if a <= 10:
+        return 0.5
+    return 1.0
+
+
+@app.route("/api/auction/undo-bid", methods=["POST"])
+@require_writer
+def api_undo_bid():
+    """Undo the last bid on the live player (writers + admin)."""
+    conn = get_db()
+    auction = row_to_dict(
+        conn.execute("SELECT * FROM auction_state WHERE id = 1").fetchone()
+    )
+    if not auction or auction["status"] != "live" or not auction["current_player_id"]:
+        conn.close()
+        return jsonify({"error": "No live auction"}), 400
+    if not auction.get("bidding_team"):
+        conn.close()
+        return jsonify({"error": "No bid to undo — still at base price"}), 400
+
+    player_id = auction["current_player_id"]
+    player = row_to_dict(
+        conn.execute("SELECT * FROM players WHERE id = ?", (player_id,)).fetchone()
+    )
+    bids = conn.execute(
+        """
+        SELECT id, bid, team_id, message FROM auction_history
+        WHERE event_type = 'bid' AND player_id = ?
+        ORDER BY id DESC
+        LIMIT 2
+        """,
+        (player_id,),
+    ).fetchall()
+    if not bids:
+        conn.close()
+        return jsonify({"error": "No bid history to undo"}), 400
+
+    last = bids[0]
+    # Remove the undone bid from history so repeated undo steps back correctly
+    conn.execute("DELETE FROM auction_history WHERE id = ?", (last["id"],))
+
+    prev_team = None
+    if len(bids) >= 2 and bids[1]["bid"] is not None:
+        prev_bid = float(bids[1]["bid"])
+        prev_team = bids[1]["team_id"]
+        conn.execute(
+            """
+            UPDATE auction_state SET current_bid = ?, bidding_team = ? WHERE id = 1
+            """,
+            (prev_bid, prev_team),
+        )
+        msg = (
+            f"UNDO BID — {player['name']} back to {prev_bid} pts "
+            f"({TEAMS.get(prev_team, {}).get('name', prev_team or '—')})"
+        )
+    else:
+        prev_bid = float(player["base_price"])
+        conn.execute(
+            """
+            UPDATE auction_state
+            SET current_bid = ?, bidding_team = NULL WHERE id = 1
+            """,
+            (prev_bid,),
+        )
+        msg = f"UNDO BID — {player['name']} reset to base {prev_bid} pts"
+
+    log_event(
+        conn,
+        "undo_bid",
+        msg,
+        player_id=player_id,
+        player_name=player["name"],
+        team_id=last["team_id"],
+        bid=last["bid"],
+    )
+    conn.commit()
+    conn.close()
+    return jsonify(
+        {
+            "ok": True,
+            "message": msg,
+            "current_bid": prev_bid,
+            "bidding_team": prev_team,
+        }
+    )
 
 
 @app.route("/api/auction/undo", methods=["POST"])
@@ -1663,9 +1767,8 @@ def api_cancel_auction():
 
 
 def _hard_cap(remaining_budget: float, slots_remaining: int) -> float:
-    """Max spend while keeping 0.5 pts per remaining slot after purchase."""
-    slots_after = max(0, slots_remaining - 1)
-    return round(max(0.0, remaining_budget - slots_after * 0.5), 1)
+    """Max spend is the full remaining auction budget."""
+    return round(max(0.0, float(remaining_budget or 0)), 1)
 
 
 def ask_live_analysis(conn) -> dict:
@@ -2230,6 +2333,83 @@ def api_history():
     ]
     conn.close()
     return jsonify(rows)
+
+
+_SPIN_COLORS = (
+    "#00e676",
+    "#ffd54f",
+    "#42a5f5",
+    "#ff7043",
+    "#ab47bc",
+    "#26c6da",
+    "#ef5350",
+    "#66bb6a",
+)
+
+
+@app.route("/api/spin-wheel", methods=["GET"])
+def api_spin_wheel_list():
+    conn = get_db()
+    rows = [
+        row_to_dict(r)
+        for r in conn.execute(
+            """
+            SELECT * FROM spin_wheel_items
+            ORDER BY sort_order ASC, id ASC
+            """
+        ).fetchall()
+    ]
+    conn.close()
+    return jsonify(rows)
+
+
+@app.route("/api/spin-wheel", methods=["POST"])
+@require_admin
+def api_spin_wheel_add():
+    data = request.get_json(force=True) or {}
+    label = (data.get("label") or "").strip()
+    if not label:
+        return jsonify({"error": "label required"}), 400
+    color = (data.get("color") or "").strip() or None
+    conn = get_db()
+    count = conn.execute("SELECT COUNT(*) FROM spin_wheel_items").fetchone()[0]
+    if not color:
+        color = _SPIN_COLORS[count % len(_SPIN_COLORS)]
+    cur = conn.execute(
+        """
+        INSERT INTO spin_wheel_items (label, color, sort_order, created_at)
+        VALUES (?, ?, ?, ?)
+        """,
+        (label, color, count, _now()),
+    )
+    conn.commit()
+    row = row_to_dict(
+        conn.execute(
+            "SELECT * FROM spin_wheel_items WHERE id = ?", (cur.lastrowid,)
+        ).fetchone()
+    )
+    conn.close()
+    return jsonify(row), 201
+
+
+@app.route("/api/spin-wheel/<int:item_id>", methods=["DELETE"])
+@require_admin
+def api_spin_wheel_delete(item_id):
+    conn = get_db()
+    conn.execute("DELETE FROM spin_wheel_items WHERE id = ?", (item_id,))
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
+
+
+@app.route("/api/spin-wheel/clear", methods=["POST"])
+@require_admin
+def api_spin_wheel_clear():
+    conn = get_db()
+    conn.execute("DELETE FROM spin_wheel_items")
+    conn.commit()
+    conn.close()
+    return jsonify({"ok": True})
 
 
 @app.route("/api/reset", methods=["POST"])

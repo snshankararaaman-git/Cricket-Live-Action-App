@@ -90,7 +90,7 @@ function renderAll() {
 
   document.getElementById("askRem").textContent = fmt(budget_plan.remaining);
   document.getElementById("askSlots").textContent =
-    `${budget_plan.slots_remaining} slots · ${ask.slots_filled}/12`;
+    `${budget_plan.slots_remaining} slots · ${ask.slots_filled}/${ask.max_players || 13}`;
   document.getElementById("askAvg").textContent = fmt(budget_plan.avg_per_slot);
   document.getElementById("askCap").textContent = fmt(budget_plan.hard_cap_next);
   document.getElementById("askNextSpend").textContent = fmt(budget_plan.recommended_next_spend);

@@ -1,4 +1,4 @@
-/* Cricket Auction Arena — frontend */
+/* Street Cricket League Auction — frontend */
 
 const TEAM_NAMES = {
   nk: "Northern Knights",
@@ -9,6 +9,27 @@ let state = null;
 let poolFilter = "all";
 let poolSearch = "";
 let pollTimer = null;
+let spinItems = [];
+let spinAngle = 0;
+let spinBusy = false;
+
+/** Bid step: ≤5 → 2.5, ≤10 → 0.5, above 10 → 1 */
+function bidStep(amount) {
+  const a = Number(amount) || 0;
+  if (a <= 5) return 2.5;
+  if (a <= 10) return 0.5;
+  return 1;
+}
+
+function roundBid(n) {
+  return Math.round(Number(n) * 10) / 10;
+}
+
+function nextBidAmount(current, hasLeader) {
+  const cur = Number(current) || 0;
+  if (!hasLeader) return roundBid(cur);
+  return roundBid(cur + bidStep(cur));
+}
 
 async function api(path, options = {}) {
   return AuctionAuth.api(path, options);
@@ -219,22 +240,50 @@ function renderAuction() {
       : "—";
 
     const input = document.getElementById("bidInput");
-    const next = auction.bidding_team ? Number(bid) + 0.5 : Number(bid);
+    const hasLeader = !!auction.bidding_team;
+    const next = nextBidAmount(bid, hasLeader);
     if (document.activeElement !== input) {
       input.value = next;
       input.min = next;
+      input.step = bidStep(hasLeader ? bid : next);
     }
 
     const qb = document.getElementById("quickBids");
-    const increments = [0, 0.5, 1, 2, 5];
-    qb.innerHTML = increments
-      .map((inc) => {
-        const v = Number(bid) + (auction.bidding_team || inc === 0 ? inc : 0);
-        const label = inc === 0 && !auction.bidding_team ? `Base ${fmt(bid)}` : `+${inc}`;
-        const val = auction.bidding_team ? Number(bid) + inc : Number(bid) + (inc === 0 ? 0 : inc);
-        return `<button type="button" data-bid="${val}">${inc === 0 && !auction.bidding_team ? label : `${fmt(val)}`}</button>`;
-      })
+    const suggestions = [];
+    if (!hasLeader) {
+      suggestions.push({ val: roundBid(bid), label: `Base ${fmt(bid)}` });
+      let walk = roundBid(bid);
+      for (let i = 0; i < 3; i++) {
+        walk = roundBid(walk + bidStep(walk));
+        suggestions.push({ val: walk, label: fmt(walk) });
+      }
+    } else {
+      let walk = Number(bid);
+      for (let i = 0; i < 4; i++) {
+        const step = bidStep(walk);
+        walk = roundBid(walk + step);
+        suggestions.push({
+          val: walk,
+          label: i === 0 ? `+${fmt(step)} → ${fmt(walk)}` : fmt(walk),
+        });
+      }
+    }
+    qb.innerHTML = suggestions
+      .map((s) => `<button type="button" data-bid="${s.val}">${s.label}</button>`)
       .join("");
+
+    const hint = document.getElementById("bidStepHint");
+    if (hint) {
+      const step = bidStep(bid);
+      hint.textContent = hasLeader
+        ? `Next raise +${fmt(step)} (≤5→2.5 · ≤10→0.5 · >10→1)`
+        : `Open at base · then ≤5→+2.5 · ≤10→+0.5 · >10→+1`;
+    }
+
+    const undoBidBtn = document.getElementById("btnUndoBid");
+    if (undoBidBtn) {
+      undoBidBtn.disabled = !hasLeader;
+    }
 
     document.getElementById("bidNk").disabled = teams.nk.slots_remaining <= 0;
     document.getElementById("bidAsk").disabled = teams.ask.slots_remaining <= 0;
@@ -359,6 +408,23 @@ async function placeBid(teamId) {
 
 document.getElementById("bidNk").addEventListener("click", () => placeBid("nk"));
 document.getElementById("bidAsk").addEventListener("click", () => placeBid("ask"));
+
+document.getElementById("btnUndoBid")?.addEventListener("click", async () => {
+  if (!AuctionAuth.canWrite()) {
+    toast("Writer or admin required to undo a bid", "error");
+    return;
+  }
+  try {
+    const result = await api("/api/auction/undo-bid", {
+      method: "POST",
+      body: "{}",
+    });
+    toast(result.message || "Last bid undone");
+    await refresh();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+});
 
 document.getElementById("btnSold").addEventListener("click", async () => {
   try {
@@ -524,7 +590,7 @@ async function renderCompare() {
     <article class="panel team-card nk">
       <header class="panel-head"><h2>Northern Knights</h2><span class="chip">Mathesh</span></header>
       <p style="color:var(--muted);margin:0 0 1rem;font-size:0.85rem">
-        ${nk.slots_filled}/12 · ${fmt(nk.remaining_budget)} pts left · Overall ${fmt(nk.overall_strength)}
+        ${nk.slots_filled}/${nk.max_players || 13} · ${fmt(nk.remaining_budget)} pts left · Overall ${fmt(nk.overall_strength)}
       </p>
       ${nk.players.map((p) => `<div style="display:flex;justify-content:space-between;padding:0.3rem 0;border-bottom:1px solid var(--line);font-size:0.85rem">
         <span>${escapeHtml(p.name)}${p.is_captain ? " ★" : ""} <small style="color:var(--muted)">${escapeHtml(p.category)}</small></span>
@@ -534,7 +600,7 @@ async function renderCompare() {
     <article class="panel team-card ask">
       <header class="panel-head"><h2>Agra Super Kings</h2><span class="chip gold">Viswesh</span></header>
       <p style="color:var(--muted);margin:0 0 1rem;font-size:0.85rem">
-        ${ask.slots_filled}/12 · ${fmt(ask.remaining_budget)} pts left · Overall ${fmt(ask.overall_strength)}
+        ${ask.slots_filled}/${ask.max_players || 13} · ${fmt(ask.remaining_budget)} pts left · Overall ${fmt(ask.overall_strength)}
       </p>
       ${ask.players.map((p) => `<div style="display:flex;justify-content:space-between;padding:0.3rem 0;border-bottom:1px solid var(--line);font-size:0.85rem">
         <span>${escapeHtml(p.name)}${p.is_captain ? " ★" : ""} <small style="color:var(--muted)">${escapeHtml(p.category)}</small></span>
@@ -589,6 +655,188 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+/* —— Spin wheel —— */
+function drawSpinWheel(rotationDeg = spinAngle) {
+  const canvas = document.getElementById("spinCanvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const size = canvas.width;
+  const cx = size / 2;
+  const cy = size / 2;
+  const r = size / 2 - 4;
+  ctx.clearRect(0, 0, size, size);
+
+  const items = spinItems.length
+    ? spinItems
+    : [{ label: "Add items", color: "#1e3a5f" }];
+  const n = items.length;
+  const slice = (Math.PI * 2) / n;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate((rotationDeg * Math.PI) / 180);
+  ctx.translate(-cx, -cy);
+
+  for (let i = 0; i < n; i++) {
+    const start = i * slice - Math.PI / 2;
+    const end = start + slice;
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.arc(cx, cy, r, start, end);
+    ctx.closePath();
+    ctx.fillStyle = items[i].color || "#1e3a5f";
+    ctx.fill();
+    ctx.strokeStyle = "rgba(5,11,24,0.55)";
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(start + slice / 2);
+    ctx.textAlign = "right";
+    ctx.fillStyle = "#050b18";
+    ctx.font = "bold 11px DM Sans, sans-serif";
+    const text = String(items[i].label || "").slice(0, 16);
+    ctx.fillText(text, r - 10, 4);
+    ctx.restore();
+  }
+  ctx.restore();
+
+  // Hub
+  ctx.beginPath();
+  ctx.arc(cx, cy, 18, 0, Math.PI * 2);
+  ctx.fillStyle = "#050b18";
+  ctx.fill();
+  ctx.strokeStyle = "#00e676";
+  ctx.lineWidth = 2;
+  ctx.stroke();
+}
+
+function renderSpinList() {
+  const host = document.getElementById("spinList");
+  if (!host) return;
+  if (!spinItems.length) {
+    host.innerHTML = `<li class="spin-empty">No options yet — admin can add prizes or challenges</li>`;
+    drawSpinWheel();
+    return;
+  }
+  const admin = AuctionAuth.isAdmin();
+  host.innerHTML = spinItems
+    .map(
+      (it) => `
+    <li>
+      <span class="spin-swatch" style="background:${escapeHtml(it.color || "#1e3a5f")}"></span>
+      <span>${escapeHtml(it.label)}</span>
+      ${
+        admin
+          ? `<button type="button" class="btn btn-ghost spin-del" data-spin-del="${it.id}">✕</button>`
+          : ""
+      }
+    </li>`
+    )
+    .join("");
+  drawSpinWheel();
+}
+
+async function refreshSpinWheel() {
+  try {
+    spinItems = await api("/api/spin-wheel");
+    renderSpinList();
+  } catch (err) {
+    console.warn("spin wheel", err);
+  }
+}
+
+document.getElementById("btnSpinAdd")?.addEventListener("click", async () => {
+  const input = document.getElementById("spinLabel");
+  const label = (input?.value || "").trim();
+  if (!label) {
+    toast("Enter a spin option", "error");
+    return;
+  }
+  try {
+    await api("/api/spin-wheel", {
+      method: "POST",
+      body: JSON.stringify({ label }),
+    });
+    input.value = "";
+    toast("Added to spin wheel");
+    await refreshSpinWheel();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+});
+
+document.getElementById("spinLabel")?.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    e.preventDefault();
+    document.getElementById("btnSpinAdd")?.click();
+  }
+});
+
+document.getElementById("btnSpinClear")?.addEventListener("click", async () => {
+  if (!confirm("Clear all spin wheel items?")) return;
+  try {
+    await api("/api/spin-wheel/clear", { method: "POST", body: "{}" });
+    toast("Spin wheel cleared");
+    await refreshSpinWheel();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+});
+
+document.getElementById("spinList")?.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-spin-del]");
+  if (!btn) return;
+  try {
+    await api(`/api/spin-wheel/${btn.dataset.spinDel}`, { method: "DELETE" });
+    await refreshSpinWheel();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+});
+
+document.getElementById("btnSpin")?.addEventListener("click", () => {
+  if (spinBusy) return;
+  if (!spinItems.length) {
+    toast("Add items to the wheel first", "error");
+    return;
+  }
+  spinBusy = true;
+  const btn = document.getElementById("btnSpin");
+  if (btn) btn.disabled = true;
+  const n = spinItems.length;
+  const slice = 360 / n;
+  const pick = Math.floor(Math.random() * n);
+  // Pointer is at top; wheel rotates clockwise in our draw
+  const target =
+    spinAngle + 360 * 5 + (360 - (pick * slice + slice / 2)) - (spinAngle % 360);
+  const start = performance.now();
+  const duration = 4200;
+  const from = spinAngle;
+
+  function frame(now) {
+    const t = Math.min(1, (now - start) / duration);
+    const ease = 1 - Math.pow(1 - t, 3);
+    spinAngle = from + (target - from) * ease;
+    drawSpinWheel(spinAngle);
+    if (t < 1) {
+      requestAnimationFrame(frame);
+    } else {
+      spinAngle = target;
+      drawSpinWheel(spinAngle);
+      const winner = spinItems[pick];
+      const result = document.getElementById("spinResult");
+      if (result) result.textContent = winner?.label || "—";
+      toast(`Wheel landed on: ${winner?.label || "—"}`);
+      spinBusy = false;
+      if (btn) btn.disabled = false;
+      AuctionAuth.applyWriterLocks();
+    }
+  }
+  requestAnimationFrame(frame);
+});
+
 /* —— Boot —— */
 document.getElementById("btnLogout")?.addEventListener("click", () => AuctionAuth.logout());
 
@@ -600,7 +848,7 @@ document.getElementById("btnLogout")?.addEventListener("click", () => AuctionAut
       chip.textContent = `${me.user.name || me.user.email} · ${me.user.role}`;
     }
     AuctionAuth.applyWriterLocks();
-    await refresh();
+    await Promise.all([refresh(), refreshSpinWheel()]);
     AuctionAuth.applyWriterLocks();
     pollTimer = setInterval(async () => {
       await refresh();

@@ -18,7 +18,7 @@ Repo: [snshankararaaman-git/Cricket-Live-Action-App](https://github.com/snshanka
 |------|-------|
 | Captain budget | 30 pts fixed (Mathesh → NK, Viswesh → ASK) |
 | Auction budget | 120 pts per team |
-| Squad size | 12 players (including captain) |
+| Squad size | 13 players (including captain) |
 
 ---
 

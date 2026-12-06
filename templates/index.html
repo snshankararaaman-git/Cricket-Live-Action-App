@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Cricket Auction — NK vs ASK</title>
+  <title>Street Cricket League Auction — NK vs ASK</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Bebas+Neue&family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet" />
@@ -20,7 +20,7 @@
         <span class="brand-ball"></span>
       </div>
       <div>
-        <h1 class="brand-title">AUCTION ARENA</h1>
+        <h1 class="brand-title">Street Cricket League Auction</h1>
         <p class="brand-sub">2026–27 · Live Player Auction</p>
       </div>
     </div>
@@ -38,6 +38,30 @@
       <button class="btn btn-ghost" id="btnLogout">Logout</button>
     </div>
   </header>
+
+  <section class="spin-strip" id="spinStrip">
+    <div class="spin-strip-inner">
+      <div class="spin-wheel-wrap">
+        <div class="spin-pointer" aria-hidden="true"></div>
+        <canvas id="spinCanvas" width="220" height="220" aria-label="Spin wheel"></canvas>
+        <button type="button" class="btn btn-primary spin-go" id="btnSpin">SPIN</button>
+      </div>
+      <div class="spin-side">
+        <div class="spin-side-head">
+          <h2>Spin Wheel</h2>
+          <strong class="spin-result" id="spinResult">Add items, then spin</strong>
+        </div>
+        <ul class="spin-list" id="spinList"></ul>
+        <div class="spin-admin" data-admin-only>
+          <div class="spin-add-row">
+            <input type="text" id="spinLabel" placeholder="Add prize / option…" maxlength="48" />
+            <button type="button" class="btn btn-primary" id="btnSpinAdd">Add</button>
+            <button type="button" class="btn btn-ghost" id="btnSpinClear" title="Clear all">Clear</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
 
   <main class="main">
     <!-- DASHBOARD -->
@@ -83,7 +107,7 @@
             </div>
             <div class="stat">
               <span class="stat-label">Squad</span>
-              <span class="stat-value mono" id="nkSlots">1/12</span>
+              <span class="stat-value mono" id="nkSlots">1/13</span>
             </div>
           </div>
           <div class="meter">
@@ -109,7 +133,7 @@
             </div>
             <div class="stat">
               <span class="stat-label">Squad</span>
-              <span class="stat-value mono" id="askSlots">1/12</span>
+              <span class="stat-value mono" id="askSlots">1/13</span>
             </div>
           </div>
           <div class="meter">
@@ -175,12 +199,16 @@
                 <strong>Agra Super Kings</strong>
               </button>
             </div>
+            <div class="bid-undo-row">
+              <button type="button" class="btn btn-ghost" id="btnUndoBid">Undo last bid</button>
+              <span class="bid-step-hint" id="bidStepHint"></span>
+            </div>
             <div class="resolve-row resolve-row-quiet" data-admin-only>
               <button class="btn btn-sold btn-resolve-sm" id="btnSold">Sold</button>
               <button class="btn btn-unsold btn-resolve-sm" id="btnUnsold">Unsold</button>
               <button class="btn btn-ghost btn-resolve-sm" id="btnCancel">Cancel</button>
             </div>
-            <p class="admin-hint" data-admin-only>Admin only: Sold / Unsold / Cancel · use Undo if mistaken</p>
+            <p class="admin-hint" data-admin-only>Admin only: Sold / Unsold / Cancel · use Activity Undo for Sold/Unsold mistakes</p>
           </div>
             </div>
           </div>
@@ -288,6 +316,6 @@
   </dialog>
 
   <script src="/static/js/auth.js"></script>
-  <script src="/static/js/app.js"></script>
+  <script src="/static/js/app.js?v=scl-auction-1"></script>
 </body>
 </html>

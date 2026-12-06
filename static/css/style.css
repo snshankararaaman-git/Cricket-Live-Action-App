@@ -130,10 +130,11 @@ body {
 .brand-title {
   margin: 0;
   font-family: var(--display);
-  font-size: 1.65rem;
-  letter-spacing: 0.06em;
-  line-height: 1;
+  font-size: clamp(1.05rem, 2.2vw, 1.45rem);
+  letter-spacing: 0.04em;
+  line-height: 1.05;
   color: var(--green);
+  max-width: 14rem;
 }
 
 .brand-sub {
@@ -914,6 +915,23 @@ body {
   margin-top: 0.35rem;
 }
 
+.bid-undo-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0 0 0.85rem;
+}
+
+.bid-undo-row .btn {
+  min-width: 140px;
+}
+
+.bid-step-hint {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
 .pool-panel .panel-head {
   flex-wrap: wrap;
 }
@@ -1359,4 +1377,156 @@ body {
   .stat-row {
     grid-template-columns: 1fr;
   }
+  .spin-strip-inner {
+    flex-direction: column;
+    align-items: center;
+  }
+  .spin-side {
+    width: 100%;
+  }
+}
+
+/* —— Spin wheel —— */
+.spin-strip {
+  position: relative;
+  z-index: 2;
+  border-bottom: 1px solid var(--line);
+  background: linear-gradient(180deg, rgba(15, 31, 56, 0.95), rgba(10, 22, 40, 0.9));
+  padding: 0.85rem 1.5rem 1rem;
+}
+
+.spin-strip-inner {
+  display: flex;
+  gap: 1.5rem;
+  align-items: center;
+  max-width: 1200px;
+  margin: 0 auto;
+}
+
+.spin-wheel-wrap {
+  position: relative;
+  width: 220px;
+  height: 220px;
+  flex-shrink: 0;
+}
+
+.spin-wheel-wrap canvas {
+  display: block;
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px rgba(0, 230, 118, 0.25), 0 12px 40px rgba(0, 0, 0, 0.4);
+}
+
+.spin-pointer {
+  position: absolute;
+  top: -2px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 10px solid transparent;
+  border-right: 10px solid transparent;
+  border-top: 18px solid var(--gold);
+  z-index: 3;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.45));
+}
+
+.spin-go {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 4;
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  padding: 0;
+  font-family: var(--display);
+  letter-spacing: 0.06em;
+  font-size: 1rem;
+  box-shadow: 0 0 20px var(--green-glow);
+}
+
+.spin-side {
+  flex: 1;
+  min-width: 0;
+}
+
+.spin-side-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.75rem 1.25rem;
+  margin-bottom: 0.55rem;
+}
+
+.spin-side-head h2 {
+  margin: 0;
+  font-family: var(--display);
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  font-size: 1.35rem;
+}
+
+.spin-result {
+  color: var(--gold);
+  font-size: 0.95rem;
+}
+
+.spin-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  max-height: 110px;
+  overflow: auto;
+}
+
+.spin-list li {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.55rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(22, 42, 74, 0.65);
+  font-size: 0.8rem;
+}
+
+.spin-empty {
+  color: var(--muted);
+  border-style: dashed !important;
+}
+
+.spin-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.spin-del {
+  padding: 0 0.3rem !important;
+  min-width: 0 !important;
+  font-size: 0.75rem;
+  line-height: 1;
+}
+
+.spin-add-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.65rem;
+}
+
+.spin-add-row input {
+  flex: 1;
+  min-width: 160px;
+  padding: 0.5rem 0.7rem;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--navy-900);
+  color: var(--text);
+  font-size: 0.9rem;
 }

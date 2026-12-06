@@ -434,7 +434,7 @@ TEAMS = {
         "captain": "Mathesh",
         "captain_budget": 30.0,
         "auction_budget": 120.0,
-        "max_players": 12,
+        "max_players": 13,
         "color": "#00e676",
     },
     "ask": {
@@ -444,7 +444,7 @@ TEAMS = {
         "captain": "Viswesh",
         "captain_budget": 30.0,
         "auction_budget": 120.0,
-        "max_players": 12,
+        "max_players": 13,
         "color": "#ffd54f",
     },
 }
