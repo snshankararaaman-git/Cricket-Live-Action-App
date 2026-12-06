@@ -273,7 +273,7 @@ def _bootstrap_config() -> dict:
     return {
         "admin_email": "viswesh@ask.local",
         "admin_name": "Viswesh",
-        "admin_password": "AskCaptain1",
+        "admin_password": "",
     }
 
 
@@ -284,7 +284,11 @@ def _ensure_bootstrap_admin(conn) -> None:
     cfg = _bootstrap_config()
     email = normalize_email(cfg.get("admin_email", "viswesh@ask.local"))
     name = (cfg.get("admin_name") or "Admin").strip()
-    password = cfg.get("admin_password") or make_temp_password()
+    password = (
+        os.environ.get("AUCTION_ADMIN_PASSWORD")
+        or (cfg.get("admin_password") or "").strip()
+        or make_temp_password()
+    )
     conn.execute(
         """
         INSERT INTO users (email, name, password_hash, role, active, created_at)

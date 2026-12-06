@@ -58,12 +58,10 @@ No need to keep Terminal open after `./service.sh start`.
 | **writer** | Bid, sell, manage players, edit wishlist |
 | **admin** | Writer + invite users + reset auction |
 
-**First admin** (from `data/access_bootstrap.json`):
+**First admin** email defaults to `viswesh@ask.local`.
 
-- Email: `viswesh@ask.local`  
-- Password: `AskCaptain1`  
-
-Change this password after first login.
+- Set password with env `AUCTION_ADMIN_PASSWORD`, or leave empty so the server **prints a generated password** on first boot  
+- Change it after first login from the Access page
 
 **Add friends:** open `/access` → enter their email → choose viewer or writer → share the temp password shown on screen.
 
