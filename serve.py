@@ -31,14 +31,25 @@ def lan_urls(port: int) -> list[str]:
 
 
 def main():
-    port = int(os.environ.get("PORT") or os.environ.get("AUCTION_PORT") or PORT)
+    port = int(os.environ.get("PORT") or os.environ.get("AUCTION_PORT") or PORT or 8080)
+    data_dir = os.environ.get("DATA_DIR", "/data")
+    os.makedirs(data_dir, exist_ok=True)
     print("\n  Cricket Auction — shared service")
+    print(f"  Listening on 0.0.0.0:{port}")
+    print(f"  DATA_DIR={data_dir}")
     print("  Roles: viewer (watch) · writer (auction) · admin (access)")
     for u in lan_urls(port):
         print(f"  Open {u}")
         print(f"       {u}/ask  ·  {u}/access")
     print()
-    serve(app, host="0.0.0.0", port=port, threads=8)
+    # clear_untrusted_proxy_headers helps behind Fly's proxy
+    serve(
+        app,
+        host="0.0.0.0",
+        port=port,
+        threads=8,
+        ident="cricket-auction",
+    )
 
 
 if __name__ == "__main__":

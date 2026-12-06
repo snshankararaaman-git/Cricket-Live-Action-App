@@ -75,14 +75,23 @@ Keeps the site online even when your Mac is off.
 # Install flyctl: https://fly.io/docs/hands-on/install-flyctl/
 fly auth login
 cd Cricket-Live-Action-App
-fly launch --config fly.toml --no-deploy
-fly volumes create auction_data --size 1 --region sin
-fly secrets set AUCTION_SECRET="$(openssl rand -hex 32)" FORCE_HTTPS=1
-fly deploy
-fly apps open
+
+# One-time setup (app name must match fly.toml)
+fly volumes create auction_data --size 1 --region sin -a cricket-live-action-app
+fly secrets set AUCTION_SECRET="$(openssl rand -hex 32)" FORCE_HTTPS=1 -a cricket-live-action-app
+
+# Deploy / redeploy after code changes
+fly deploy -a cricket-live-action-app
+
+# Debug if site times out
+fly status -a cricket-live-action-app
+fly logs -a cricket-live-action-app
+fly apps open -a cricket-live-action-app
 ```
 
-Then share `https://YOUR-APP.fly.dev/login` and grant emails on `/access`.
+Public URL: `https://cricket-live-action-app.fly.dev/login`
+
+**If you see “timeout trying to get your app”:** usually wrong port, missing volume, or app crash. This repo listens on **8080** (Fly standard). Ensure the volume `auction_data` exists, then redeploy and check `fly logs`.
 
 More hosting options (Render, tunnels): see [PUBLIC_HOSTING.md](PUBLIC_HOSTING.md).
 
