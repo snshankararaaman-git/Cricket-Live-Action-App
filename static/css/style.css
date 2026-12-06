@@ -1377,7 +1377,7 @@ body {
   .stat-row {
     grid-template-columns: 1fr;
   }
-  .spin-strip-inner {
+  .spin-page-inner {
     flex-direction: column;
     align-items: center;
   }
@@ -1386,32 +1386,40 @@ body {
   }
 }
 
-/* —— Spin wheel —— */
-.spin-strip {
-  position: relative;
-  z-index: 2;
-  border-bottom: 1px solid var(--line);
-  background: linear-gradient(180deg, rgba(15, 31, 56, 0.95), rgba(10, 22, 40, 0.9));
-  padding: 0.85rem 1.5rem 1rem;
+/* —— Spin wheel page —— */
+.spin-page {
+  max-width: 960px;
+  margin: 0 auto;
 }
 
-.spin-strip-inner {
+.spin-page .panel-head {
+  align-items: baseline;
+}
+
+.spin-page-inner {
   display: flex;
-  gap: 1.5rem;
-  align-items: center;
-  max-width: 1200px;
-  margin: 0 auto;
+  gap: 2rem;
+  align-items: flex-start;
+  padding: 0.5rem 0 0.25rem;
+}
+
+.spin-page-hint {
+  margin: 0 0 0.75rem;
+  color: var(--muted);
+  font-size: 0.85rem;
 }
 
 .spin-wheel-wrap {
   position: relative;
-  width: 220px;
-  height: 220px;
+  width: 320px;
+  height: 320px;
   flex-shrink: 0;
 }
 
 .spin-wheel-wrap canvas {
   display: block;
+  width: 320px;
+  height: 320px;
   border-radius: 50%;
   box-shadow: 0 0 0 3px rgba(0, 230, 118, 0.25), 0 12px 40px rgba(0, 0, 0, 0.4);
 }
@@ -1423,9 +1431,9 @@ body {
   transform: translateX(-50%);
   width: 0;
   height: 0;
-  border-left: 10px solid transparent;
-  border-right: 10px solid transparent;
-  border-top: 18px solid var(--gold);
+  border-left: 12px solid transparent;
+  border-right: 12px solid transparent;
+  border-top: 22px solid var(--gold);
   z-index: 3;
   filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.45));
 }
@@ -1436,13 +1444,13 @@ body {
   top: 50%;
   transform: translate(-50%, -50%);
   z-index: 4;
-  width: 64px;
-  height: 64px;
+  width: 72px;
+  height: 72px;
   border-radius: 50%;
   padding: 0;
   font-family: var(--display);
   letter-spacing: 0.06em;
-  font-size: 1rem;
+  font-size: 1.1rem;
   box-shadow: 0 0 20px var(--green-glow);
 }
 
@@ -1451,25 +1459,9 @@ body {
   min-width: 0;
 }
 
-.spin-side-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.75rem 1.25rem;
-  margin-bottom: 0.55rem;
-}
-
-.spin-side-head h2 {
-  margin: 0;
-  font-family: var(--display);
-  font-weight: 400;
-  letter-spacing: 0.06em;
-  font-size: 1.35rem;
-}
-
 .spin-result {
   color: var(--gold);
-  font-size: 0.95rem;
+  font-size: 1rem;
 }
 
 .spin-list {
@@ -1478,8 +1470,8 @@ body {
   padding: 0;
   display: flex;
   flex-wrap: wrap;
-  gap: 0.4rem;
-  max-height: 110px;
+  gap: 0.45rem;
+  max-height: 280px;
   overflow: auto;
 }
 
@@ -1487,11 +1479,11 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 0.35rem;
-  padding: 0.3rem 0.55rem;
+  padding: 0.35rem 0.65rem;
   border-radius: 999px;
   border: 1px solid var(--line);
   background: rgba(22, 42, 74, 0.65);
-  font-size: 0.8rem;
+  font-size: 0.85rem;
 }
 
 .spin-empty {
@@ -1517,7 +1509,7 @@ body {
   display: flex;
   flex-wrap: wrap;
   gap: 0.45rem;
-  margin-top: 0.65rem;
+  margin-top: 0.85rem;
 }
 
 .spin-add-row input {

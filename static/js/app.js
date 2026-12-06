@@ -71,6 +71,10 @@ document.getElementById("navTabs").addEventListener("click", (e) => {
   document.getElementById(`view-${btn.dataset.view}`).classList.add("active");
   if (btn.dataset.view === "players") renderPlayersTable();
   if (btn.dataset.view === "compare") renderCompare();
+  if (btn.dataset.view === "spin") {
+    refreshSpinWheel();
+    drawSpinWheel();
+  }
 });
 
 /* —— State refresh —— */
@@ -695,8 +699,8 @@ function drawSpinWheel(rotationDeg = spinAngle) {
     ctx.rotate(start + slice / 2);
     ctx.textAlign = "right";
     ctx.fillStyle = "#050b18";
-    ctx.font = "bold 11px DM Sans, sans-serif";
-    const text = String(items[i].label || "").slice(0, 16);
+    ctx.font = "bold 13px DM Sans, sans-serif";
+    const text = String(items[i].label || "").slice(0, 18);
     ctx.fillText(text, r - 10, 4);
     ctx.restore();
   }

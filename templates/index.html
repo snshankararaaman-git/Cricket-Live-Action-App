@@ -27,6 +27,7 @@
     <nav class="nav-tabs" id="navTabs">
       <button class="nav-tab active" data-view="dashboard">Dashboard</button>
       <button class="nav-tab" data-view="auction">Live Auction</button>
+      <button class="nav-tab" data-view="spin">Spin Wheel</button>
       <button class="nav-tab" data-view="players">Players</button>
       <button class="nav-tab" data-view="compare">Compare</button>
     </nav>
@@ -38,30 +39,6 @@
       <button class="btn btn-ghost" id="btnLogout">Logout</button>
     </div>
   </header>
-
-  <section class="spin-strip" id="spinStrip">
-    <div class="spin-strip-inner">
-      <div class="spin-wheel-wrap">
-        <div class="spin-pointer" aria-hidden="true"></div>
-        <canvas id="spinCanvas" width="220" height="220" aria-label="Spin wheel"></canvas>
-        <button type="button" class="btn btn-primary spin-go" id="btnSpin">SPIN</button>
-      </div>
-      <div class="spin-side">
-        <div class="spin-side-head">
-          <h2>Spin Wheel</h2>
-          <strong class="spin-result" id="spinResult">Add items, then spin</strong>
-        </div>
-        <ul class="spin-list" id="spinList"></ul>
-        <div class="spin-admin" data-admin-only>
-          <div class="spin-add-row">
-            <input type="text" id="spinLabel" placeholder="Add prize / option…" maxlength="48" />
-            <button type="button" class="btn btn-primary" id="btnSpinAdd">Add</button>
-            <button type="button" class="btn btn-ghost" id="btnSpinClear" title="Clear all">Clear</button>
-          </div>
-        </div>
-      </div>
-    </div>
-  </section>
 
   <main class="main">
     <!-- DASHBOARD -->
@@ -231,6 +208,34 @@
       </div>
     </section>
 
+    <!-- SPIN WHEEL -->
+    <section class="view" id="view-spin">
+      <div class="spin-page panel">
+        <header class="panel-head">
+          <h2>Spin Wheel</h2>
+          <strong class="spin-result" id="spinResult">Add items, then spin</strong>
+        </header>
+        <div class="spin-page-inner">
+          <div class="spin-wheel-wrap">
+            <div class="spin-pointer" aria-hidden="true"></div>
+            <canvas id="spinCanvas" width="320" height="320" aria-label="Spin wheel"></canvas>
+            <button type="button" class="btn btn-primary spin-go" id="btnSpin">SPIN</button>
+          </div>
+          <div class="spin-side">
+            <p class="spin-page-hint">Anyone can spin. Admin manages the options list.</p>
+            <ul class="spin-list" id="spinList"></ul>
+            <div class="spin-admin" data-admin-only>
+              <div class="spin-add-row">
+                <input type="text" id="spinLabel" placeholder="Add prize / option…" maxlength="48" />
+                <button type="button" class="btn btn-primary" id="btnSpinAdd">Add</button>
+                <button type="button" class="btn btn-ghost" id="btnSpinClear" title="Clear all">Clear</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- PLAYERS -->
     <section class="view" id="view-players">
       <div class="players-toolbar">
@@ -316,6 +321,6 @@
   </dialog>
 
   <script src="/static/js/auth.js"></script>
-  <script src="/static/js/app.js?v=scl-auction-1"></script>
+  <script src="/static/js/app.js?v=spin-tab-1"></script>
 </body>
 </html>
