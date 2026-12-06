@@ -29,11 +29,49 @@ function escapeHtml(str) {
 let briefing = null;
 let availablePlayers = [];
 let tierFilter = "all";
+let refreshBusy = false;
+
+function saveFormState() {
+  return {
+    playerId: document.getElementById("targetSelect")?.value || "",
+    tier: document.getElementById("tierSelect")?.value || "mid",
+    maxBid: document.getElementById("maxBid")?.value || "",
+    notes: document.getElementById("targetNotes")?.value || "",
+  };
+}
+
+function restoreFormState(saved) {
+  if (!saved) return;
+  const sel = document.getElementById("targetSelect");
+  const tier = document.getElementById("tierSelect");
+  const maxBid = document.getElementById("maxBid");
+  const notes = document.getElementById("targetNotes");
+  if (tier && saved.tier) tier.value = saved.tier;
+  if (maxBid) maxBid.value = saved.maxBid;
+  if (notes) notes.value = saved.notes;
+  // Restore player selection if still in the dropdown
+  if (sel && saved.playerId) {
+    const exists = [...sel.options].some((o) => o.value === String(saved.playerId));
+    if (exists) sel.value = String(saved.playerId);
+  }
+}
 
 async function refresh() {
-  briefing = await api("/api/ask/briefing");
-  availablePlayers = await api("/api/players?status=available");
-  renderAll();
+  if (refreshBusy) return;
+  refreshBusy = true;
+  const saved = saveFormState();
+  try {
+    const [brief, players] = await Promise.all([
+      api("/api/ask/briefing"),
+      api("/api/players?status=available"),
+    ]);
+    briefing = brief;
+    availablePlayers = players;
+    renderAll();
+    restoreFormState(saved);
+  } finally {
+    refreshBusy = false;
+  }
 }
 
 function renderAll() {
@@ -128,8 +166,10 @@ function renderLiveAlert(live) {
 }
 
 function renderTargetSelect(targets) {
-  const taken = new Set(targets.map((t) => t.player.id));
+  const taken = new Set((targets || []).map((t) => t.player.id));
   const sel = document.getElementById("targetSelect");
+  if (!sel) return;
+  const prev = sel.value;
   const opts = availablePlayers
     .filter((p) => !p.is_captain && !taken.has(p.id))
     .sort((a, b) => b.priority - a.priority || a.name.localeCompare(b.name));
@@ -141,25 +181,37 @@ function renderTargetSelect(targets) {
           `<option value="${p.id}">${escapeHtml(p.name)} · ${escapeHtml(p.category)} · ${fmt(p.base_price)}</option>`
       )
       .join("");
+  // Keep current choice if still available (live poll must not wipe selection)
+  if (prev && [...sel.options].some((o) => o.value === prev)) {
+    sel.value = prev;
+  }
 }
 
 function renderTargets(targets) {
   const host = document.getElementById("targetList");
-  let list = targets;
-  if (tierFilter !== "all") list = targets.filter((t) => t.tier === tierFilter);
+  const all = targets || [];
+  let list = all;
+  if (tierFilter !== "all") {
+    list = all.filter((t) => (t.tier || "mid") === tierFilter);
+  }
+  if (!all.length) {
+    host.innerHTML = `<p style="color:var(--muted)">No targets yet — pick a player, choose HIGH / MID / LOW, then tap <strong>Add</strong>.</p>`;
+    return;
+  }
   if (!list.length) {
-    host.innerHTML = `<p style="color:var(--muted)">No targets in this view — add players with a HIGH / MID / LOW tier.</p>`;
+    host.innerHTML = `<p style="color:var(--muted)">No <strong>${tierFilter.toUpperCase()}</strong> targets — switch to All, or add one in this tier. (${all.length} total on your list)</p>`;
     return;
   }
   host.innerHTML = list
     .map((t) => {
       const p = t.player;
       const plan = t.bid_plan || {};
+      const tier = t.tier || "mid";
       return `
-      <article class="target-card ${t.action} tier-${t.tier} ${t.is_live ? "live-now" : ""}">
+      <article class="target-card ${t.action} tier-${tier} ${t.is_live ? "live-now" : ""}">
         <div class="target-top">
           <div>
-            <div class="tier-pill ${t.tier}">${(t.tier || "").toUpperCase()}</div>
+            <div class="tier-pill ${tier}">${tier.toUpperCase()}</div>
             <h3>${escapeHtml(p.name)}${t.is_live ? " · LIVE" : ""}</h3>
             <div class="target-meta">
               ${escapeHtml(p.category)}
@@ -305,12 +357,14 @@ document.getElementById("tierTabs").addEventListener("click", (e) => {
 document.getElementById("btnAddTarget").addEventListener("click", async () => {
   const playerId = Number(document.getElementById("targetSelect").value);
   if (!playerId) {
-    toast("Select a player first", "error");
+    toast("Select a player first, then tap Add", "error");
     return;
   }
-  const tier = document.getElementById("tierSelect").value;
+  const tier = document.getElementById("tierSelect").value || "mid";
   const maxRaw = document.getElementById("maxBid").value;
   const notes = document.getElementById("targetNotes").value.trim();
+  const btn = document.getElementById("btnAddTarget");
+  btn.disabled = true;
   try {
     await api("/api/ask/wishlist", {
       method: "POST",
@@ -323,10 +377,19 @@ document.getElementById("btnAddTarget").addEventListener("click", async () => {
     });
     document.getElementById("targetNotes").value = "";
     document.getElementById("maxBid").value = "";
-    toast(`Added as ${tier.toUpperCase()}`);
+    document.getElementById("targetSelect").value = "";
+    // Always show the full list so the new target is visible
+    tierFilter = "all";
+    document.querySelectorAll(".tier-tab").forEach((t) => {
+      t.classList.toggle("active", t.dataset.tierFilter === "all");
+    });
+    toast(`Added to target list as ${tier.toUpperCase()}`);
     await refresh();
   } catch (err) {
-    toast(err.message, "error");
+    toast(err.message || "Could not add target", "error");
+  } finally {
+    btn.disabled = false;
+    AuctionAuth.applyWriterLocks();
   }
 });
 

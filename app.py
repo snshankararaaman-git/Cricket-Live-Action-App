@@ -1686,6 +1686,7 @@ def ask_live_analysis(conn) -> dict:
         )
 
     nk_needs = squad_needs(nk)
+    _ensure_wishlist_tier(conn)
     wishlist_rows = conn.execute(
         """
         SELECT w.*, p.name, p.category, p.primary_role, p.secondary_role,
@@ -2050,6 +2051,31 @@ def api_ask_wishlist_get():
     return jsonify([row_to_dict(r) for r in rows])
 
 
+def _wishlist_has_tier(conn) -> bool:
+    cols = {
+        r[1] for r in conn.execute("PRAGMA table_info(ask_wishlist)").fetchall()
+    }
+    return "tier" in cols
+
+
+def _ensure_wishlist_tier(conn) -> None:
+    if _wishlist_has_tier(conn):
+        return
+    conn.execute(
+        "ALTER TABLE ask_wishlist ADD COLUMN tier TEXT NOT NULL DEFAULT 'mid'"
+    )
+    conn.execute(
+        """
+        UPDATE ask_wishlist SET tier = CASE
+          WHEN want_level >= 8 THEN 'high'
+          WHEN want_level >= 5 THEN 'mid'
+          ELSE 'low'
+        END
+        """
+    )
+    conn.commit()
+
+
 @app.route("/api/ask/wishlist", methods=["POST"])
 def api_ask_wishlist_add():
     data = request.get_json(force=True)
@@ -2070,6 +2096,7 @@ def api_ask_wishlist_add():
     notes = (data.get("notes") or "").strip() or None
 
     conn = get_db()
+    _ensure_wishlist_tier(conn)
     player = row_to_dict(
         conn.execute("SELECT * FROM players WHERE id = ?", (player_id,)).fetchone()
     )
@@ -2083,26 +2110,30 @@ def api_ask_wishlist_add():
     existing = conn.execute(
         "SELECT id FROM ask_wishlist WHERE player_id = ?", (player_id,)
     ).fetchone()
-    if existing:
-        conn.execute(
-            """
-            UPDATE ask_wishlist SET want_level = ?, tier = ?, max_bid = ?, notes = ?
-            WHERE player_id = ?
-            """,
-            (want_level, tier, max_bid, notes, player_id),
-        )
-        conn.commit()
-        wid = existing["id"]
-    else:
-        cur = conn.execute(
-            """
-            INSERT INTO ask_wishlist (player_id, want_level, tier, max_bid, notes, created_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (player_id, want_level, tier, max_bid, notes, _now()),
-        )
-        conn.commit()
-        wid = cur.lastrowid
+    try:
+        if existing:
+            conn.execute(
+                """
+                UPDATE ask_wishlist SET want_level = ?, tier = ?, max_bid = ?, notes = ?
+                WHERE player_id = ?
+                """,
+                (want_level, tier, max_bid, notes, player_id),
+            )
+            conn.commit()
+            wid = existing["id"]
+        else:
+            cur = conn.execute(
+                """
+                INSERT INTO ask_wishlist (player_id, want_level, tier, max_bid, notes, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (player_id, want_level, tier, max_bid, notes, _now()),
+            )
+            conn.commit()
+            wid = cur.lastrowid
+    except sqlite3.OperationalError as exc:
+        conn.close()
+        return jsonify({"error": f"Could not save target: {exc}"}), 500
 
     row = row_to_dict(
         conn.execute(
