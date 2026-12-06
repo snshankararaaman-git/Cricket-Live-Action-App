@@ -784,7 +784,21 @@ def _suggested_max_bid(player, remaining_budget, slots_remaining) -> float:
 # ---------------------------------------------------------------------------
 
 PUBLIC_ENDPOINTS = frozenset({"login", "api_login", "static", "health"})
-ADMIN_WRITE_ENDPOINTS = frozenset({"api_reset", "api_users_create", "api_users_update", "api_users_delete"})
+ADMIN_WRITE_ENDPOINTS = frozenset(
+    {
+        "api_reset",
+        "api_users_create",
+        "api_users_update",
+        "api_users_delete",
+        # Live auction floor — admin only
+        "api_select_player",
+        "api_place_bid",
+        "api_mark_sold",
+        "api_mark_unsold",
+        "api_cancel_auction",
+        "api_undo_result",
+    }
+)
 
 
 @app.before_request
@@ -800,13 +814,18 @@ def access_gate():
             return jsonify({"error": "Login required", "code": "auth_required"}), 401
         return redirect(url_for("login", next=request.path))
 
-    # Inactive check via role session is enough; writes need writer/admin
+    # Writes: auction + user admin = admin; other API writes = writer/admin
     if request.method in ("POST", "PUT", "PATCH", "DELETE"):
         if request.endpoint == "api_logout":
             return None
         if request.endpoint in ADMIN_WRITE_ENDPOINTS:
             if not is_admin(user):
-                return jsonify({"error": "Admin only", "code": "forbidden"}), 403
+                return jsonify(
+                    {
+                        "error": "Admin only — auction controls are restricted to admin",
+                        "code": "forbidden",
+                    }
+                ), 403
             return None
         if request.path.startswith("/api/") and not can_write(user):
             return jsonify(
@@ -1273,6 +1292,7 @@ def api_import_players():
 # ---------------------------------------------------------------------------
 
 @app.route("/api/auction/select", methods=["POST"])
+@require_admin
 def api_select_player():
     data = request.get_json(force=True)
     player_id = data.get("player_id")
@@ -1311,6 +1331,7 @@ def api_select_player():
 
 
 @app.route("/api/auction/bid", methods=["POST"])
+@require_admin
 def api_place_bid():
     data = request.get_json(force=True)
     team_id = data.get("team_id")
@@ -1400,7 +1421,116 @@ def api_place_bid():
     return jsonify({"ok": True, "bid": bid, "team_id": team_id})
 
 
+@app.route("/api/auction/undo", methods=["POST"])
+@require_admin
+def api_undo_result():
+    """Undo a mistaken SOLD or UNSOLD — restore player to available pool."""
+    data = request.get_json(force=True) or {}
+    player_id = data.get("player_id")
+    resume = bool(data.get("resume", False))
+
+    conn = get_db()
+    player = None
+    if player_id:
+        player = row_to_dict(
+            conn.execute("SELECT * FROM players WHERE id = ?", (player_id,)).fetchone()
+        )
+    else:
+        # Undo most recent sold/unsold (non-captain)
+        hist = conn.execute(
+            """
+            SELECT player_id FROM auction_history
+            WHERE event_type IN ('sold', 'unsold') AND player_id IS NOT NULL
+            ORDER BY id DESC LIMIT 1
+            """
+        ).fetchone()
+        if hist and hist["player_id"]:
+            player = row_to_dict(
+                conn.execute(
+                    "SELECT * FROM players WHERE id = ?", (hist["player_id"],)
+                ).fetchone()
+            )
+
+    if not player:
+        conn.close()
+        return jsonify({"error": "No sold/unsold player to undo"}), 404
+    if player.get("is_captain"):
+        conn.close()
+        return jsonify({"error": "Cannot undo captain assignment"}), 400
+    if player["status"] not in ("sold", "unsold"):
+        conn.close()
+        return jsonify(
+            {"error": f"Player is {player['status']} — only sold/unsold can be undone"}
+        ), 400
+
+    prev_status = player["status"]
+    team_id = player.get("team_id")
+    sold_price = float(player.get("sold_price") or 0)
+
+    if prev_status == "sold" and team_id and sold_price:
+        conn.execute(
+            "UPDATE teams SET spent = MAX(0, spent - ?) WHERE id = ?",
+            (sold_price, team_id),
+        )
+
+    conn.execute(
+        """
+        UPDATE players
+        SET status = 'available', team_id = NULL, sold_price = NULL
+        WHERE id = ?
+        """,
+        (player["id"],),
+    )
+
+    if resume:
+        conn.execute(
+            """
+            UPDATE auction_state
+            SET current_player_id = ?, current_bid = ?, bidding_team = NULL, status = 'live'
+            WHERE id = 1
+            """,
+            (player["id"], player["base_price"]),
+        )
+        msg = (
+            f"UNDO {prev_status.upper()} — {player['name']} restored to live auction "
+            f"(base {player['base_price']} pts)"
+        )
+    else:
+        # Clear live block if it somehow pointed at this player
+        conn.execute(
+            """
+            UPDATE auction_state
+            SET current_player_id = NULL, current_bid = NULL, bidding_team = NULL, status = 'idle'
+            WHERE id = 1 AND current_player_id = ?
+            """,
+            (player["id"],),
+        )
+        msg = f"UNDO {prev_status.upper()} — {player['name']} back in available pool"
+
+    log_event(
+        conn,
+        "undo",
+        msg,
+        player_id=player["id"],
+        player_name=player["name"],
+        team_id=team_id,
+        bid=sold_price if prev_status == "sold" else None,
+    )
+    conn.commit()
+    conn.close()
+    return jsonify(
+        {
+            "ok": True,
+            "player_id": player["id"],
+            "previous_status": prev_status,
+            "resumed": resume,
+            "message": msg,
+        }
+    )
+
+
 @app.route("/api/auction/sold", methods=["POST"])
+@require_admin
 def api_mark_sold():
     conn = get_db()
     auction = row_to_dict(
@@ -1463,6 +1593,7 @@ def api_mark_sold():
 
 
 @app.route("/api/auction/unsold", methods=["POST"])
+@require_admin
 def api_mark_unsold():
     conn = get_db()
     auction = row_to_dict(
@@ -1500,6 +1631,7 @@ def api_mark_unsold():
 
 
 @app.route("/api/auction/cancel", methods=["POST"])
+@require_admin
 def api_cancel_auction():
     conn = get_db()
     auction = row_to_dict(

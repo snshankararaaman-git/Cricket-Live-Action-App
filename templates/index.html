@@ -124,6 +124,7 @@
             <h2>Live Activity</h2>
             <span class="live-dot">LIVE</span>
           </header>
+          <div class="undo-bar" data-admin-only id="undoBar"></div>
           <div class="activity-feed" id="activityFeed"></div>
         </article>
       </div>
@@ -158,21 +159,28 @@
                   <strong id="lpTeam">—</strong>
                 </div>
               </div>
-          <div class="bid-controls" data-writer-only>
+          <div class="bid-controls" data-admin-only>
             <div class="bid-input-row">
               <label>Bid Amount</label>
               <input type="number" id="bidInput" step="0.5" min="0" />
               <div class="quick-bids" id="quickBids"></div>
             </div>
             <div class="team-bid-row">
-              <button class="btn btn-nk" id="bidNk">Bid · Northern Knights</button>
-              <button class="btn btn-ask" id="bidAsk">Bid · Agra Super Kings</button>
+              <button class="btn btn-nk btn-bid-team" id="bidNk">
+                <span class="bid-team-label">BID</span>
+                <strong>Northern Knights</strong>
+              </button>
+              <button class="btn btn-ask btn-bid-team" id="bidAsk">
+                <span class="bid-team-label">BID</span>
+                <strong>Agra Super Kings</strong>
+              </button>
             </div>
-            <div class="resolve-row">
-              <button class="btn btn-sold" id="btnSold">SOLD</button>
-              <button class="btn btn-unsold" id="btnUnsold">UNSOLD</button>
-              <button class="btn btn-ghost" id="btnCancel">Cancel</button>
+            <div class="resolve-row resolve-row-quiet">
+              <button class="btn btn-sold btn-resolve-sm" id="btnSold">Sold</button>
+              <button class="btn btn-unsold btn-resolve-sm" id="btnUnsold">Unsold</button>
+              <button class="btn btn-ghost btn-resolve-sm" id="btnCancel">Cancel</button>
             </div>
+            <p class="admin-hint">Admin only · use Undo below if Sold/Unsold was a mistake</p>
           </div>
             </div>
           </div>

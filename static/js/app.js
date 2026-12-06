@@ -101,6 +101,42 @@ function renderDashboard() {
       )
       .join("");
   }
+
+  renderUndoBar(history);
+}
+
+function renderUndoBar(history) {
+  const bar = document.getElementById("undoBar");
+  if (!bar) return;
+  if (!AuctionAuth.isAdmin()) {
+    bar.innerHTML = "";
+    return;
+  }
+  const seen = new Set();
+  const undoable = [];
+  for (const h of history) {
+    if (!["sold", "unsold"].includes(h.event_type) || !h.player_id) continue;
+    if (seen.has(h.player_id)) continue;
+    seen.add(h.player_id);
+    undoable.push(h);
+    if (undoable.length >= 5) break;
+  }
+  if (!undoable.length) {
+    bar.innerHTML = `<div class="undo-item" style="opacity:0.7">No recent Sold/Unsold to undo</div>`;
+    return;
+  }
+  bar.innerHTML = undoable
+    .map(
+      (h) => `
+    <div class="undo-item">
+      <span>${escapeHtml(h.event_type.toUpperCase())}: <strong>${escapeHtml(h.player_name || "Player")}</strong></span>
+      <span>
+        <button class="btn btn-ghost" data-undo="${h.player_id}" data-resume="0">Undo</button>
+        <button class="btn btn-ask" data-undo="${h.player_id}" data-resume="1">Undo + resume</button>
+      </span>
+    </div>`
+    )
+    .join("");
 }
 
 function miniStatsHtml(t) {
@@ -246,8 +282,8 @@ function renderPool() {
 document.getElementById("playerPool").addEventListener("click", async (e) => {
   const card = e.target.closest(".player-card");
   if (!card) return;
-  if (!AuctionAuth.canWrite()) {
-    toast("Viewer mode — ask an admin for writer access to run the auction", "error");
+  if (!AuctionAuth.isAdmin()) {
+    toast("Only admin can run the live auction", "error");
     return;
   }
   try {
@@ -256,6 +292,31 @@ document.getElementById("playerPool").addEventListener("click", async (e) => {
       body: JSON.stringify({ player_id: Number(card.dataset.id) }),
     });
     toast(`Player selected for auction`);
+    await refresh();
+  } catch (err) {
+    toast(err.message, "error");
+  }
+});
+
+document.getElementById("undoBar")?.addEventListener("click", async (e) => {
+  const btn = e.target.closest("[data-undo]");
+  if (!btn) return;
+  if (!AuctionAuth.isAdmin()) {
+    toast("Admin only", "error");
+    return;
+  }
+  const resume = btn.dataset.resume === "1";
+  const label = resume ? "Undo and put player back on the block?" : "Undo this Sold/Unsold?";
+  if (!confirm(label)) return;
+  try {
+    const result = await api("/api/auction/undo", {
+      method: "POST",
+      body: JSON.stringify({
+        player_id: Number(btn.dataset.undo),
+        resume,
+      }),
+    });
+    toast(result.message || "Undone");
     await refresh();
   } catch (err) {
     toast(err.message, "error");

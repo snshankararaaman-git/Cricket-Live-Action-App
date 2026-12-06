@@ -335,24 +335,91 @@ body {
 }
 
 .btn-sold {
-  background: var(--green);
-  color: var(--navy-950);
-  border-color: var(--green);
-  font-family: var(--display);
-  font-size: 1.2rem;
-  letter-spacing: 0.08em;
-  padding: 0.75rem 1.5rem;
-  box-shadow: 0 0 24px var(--green-glow);
+  background: rgba(0, 230, 118, 0.12);
+  color: var(--green);
+  border-color: rgba(0, 230, 118, 0.35);
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 0.4rem 0.75rem;
+  box-shadow: none;
 }
 
 .btn-unsold {
-  background: rgba(255, 82, 82, 0.15);
-  border-color: rgba(255, 82, 82, 0.5);
+  background: rgba(255, 82, 82, 0.08);
+  border-color: rgba(255, 82, 82, 0.3);
   color: var(--red);
+  font-size: 0.8rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  padding: 0.4rem 0.75rem;
+}
+
+.btn-bid-team {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2rem;
+  min-height: 88px;
+  padding: 1rem 1.25rem;
+  font-size: 1.15rem;
+  border-width: 2px;
+}
+
+.btn-bid-team .bid-team-label {
+  font-size: 0.7rem;
+  letter-spacing: 0.12em;
+  font-weight: 700;
+  opacity: 0.85;
+}
+
+.btn-bid-team strong {
   font-family: var(--display);
-  font-size: 1.2rem;
-  letter-spacing: 0.08em;
-  padding: 0.75rem 1.5rem;
+  font-size: 1.55rem;
+  letter-spacing: 0.04em;
+  font-weight: 400;
+}
+
+.resolve-row-quiet {
+  opacity: 0.9;
+  margin-top: 0.35rem;
+}
+
+.btn-resolve-sm {
+  min-width: auto;
+  flex: 0 0 auto;
+}
+
+.admin-hint {
+  margin: 0.35rem 0 0;
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.undo-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin-bottom: 0.75rem;
+}
+
+.undo-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.45rem 0.6rem;
+  border-radius: 8px;
+  background: rgba(255, 213, 79, 0.08);
+  border: 1px solid rgba(255, 213, 79, 0.25);
+  font-size: 0.8rem;
+}
+
+.undo-item .btn {
+  padding: 0.3rem 0.55rem;
+  font-size: 0.72rem;
+  white-space: nowrap;
 }
 
 /* —— Dashboard —— */
@@ -839,7 +906,12 @@ body {
 
 .team-bid-row .btn {
   flex: 1;
-  min-width: 160px;
+  min-width: 180px;
+}
+
+.team-bid-row {
+  gap: 0.85rem;
+  margin-top: 0.35rem;
 }
 
 .pool-panel .panel-head {

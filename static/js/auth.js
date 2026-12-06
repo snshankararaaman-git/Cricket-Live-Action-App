@@ -46,6 +46,7 @@ window.AuctionAuth = {
 
   applyWriterLocks(root = document) {
     const writable = this.canWrite();
+    const admin = this.isAdmin();
     root.querySelectorAll("[data-writer-only]").forEach((el) => {
       if (writable) {
         el.classList.remove("is-locked");
@@ -61,7 +62,16 @@ window.AuctionAuth = {
       }
     });
     root.querySelectorAll("[data-admin-only]").forEach((el) => {
-      el.style.display = this.isAdmin() ? "" : "none";
+      if (admin) {
+        el.style.display = "";
+        el.classList.remove("is-locked");
+        el.querySelectorAll("button, input, select, textarea").forEach((c) => {
+          if (c.dataset.keepDisabled) return;
+          c.disabled = false;
+        });
+      } else {
+        el.style.display = "none";
+      }
     });
   },
 };
