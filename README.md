@@ -1,47 +1,128 @@
-# Cricket Auction Management
+# Cricket Live Action App
 
-Northern Knights (Mathesh) vs Agra Super Kings (Viswesh)
+Live cricket auction for **Northern Knights (Mathesh)** vs **Agra Super Kings (Viswesh)**.
 
-## Best practice: background service (no Terminal window)
+Repo: [snshankararaaman-git/Cricket-Live-Action-App](https://github.com/snshankararaaman-git/Cricket-Live-Action-App)
+
+## Features
+
+- **Auction floor** — live bidding, SOLD / UNSOLD, budgets, squad slots, history  
+- **ASK Captain Desk** (`/ask`) — Viswesh wishlist, FIGHT / WATCH / PASS advice, NK threat board  
+- **Email access control** — viewer / writer / admin by email  
+- **Player pool** — seeded from `Auction_202627_Playerlist.pdf`  
+- **Team compare** — batting, bowling, balance, budget use  
+
+### Auction rules
+
+| Rule | Value |
+|------|-------|
+| Captain budget | 30 pts fixed (Mathesh → NK, Viswesh → ASK) |
+| Auction budget | 120 pts per team |
+| Squad size | 12 players (including captain) |
+
+---
+
+## Quick start (local)
 
 ```bash
-cd _cricket_action_app
+git clone https://github.com/snshankararaaman-git/Cricket-Live-Action-App.git
+cd Cricket-Live-Action-App
+python3 -m venv venv
 ./venv/bin/pip install -r requirements.txt
 chmod +x service.sh
-./service.sh start      # runs in background
-./service.sh status
-./service.sh stop
+./service.sh start
 ```
 
-Then open:
+| Page | URL |
+|------|-----|
+| Login | http://127.0.0.1:5050/login |
+| Auction | http://127.0.0.1:5050 |
+| ASK Desk | http://127.0.0.1:5050/ask |
+| Access admin | http://127.0.0.1:5050/access |
 
-- Auction: http://127.0.0.1:5050
-- ASK Desk: http://127.0.0.1:5050/ask
-- Access (admin): http://127.0.0.1:5050/access
+```bash
+./service.sh status
+./service.sh stop
+./service.sh restart
+```
 
-## Login roles (by email)
+No need to keep Terminal open after `./service.sh start`.
+
+---
+
+## Login & sharing access
 
 | Role | Can do |
 |------|--------|
 | **viewer** | Watch auction + ASK desk (read-only) |
 | **writer** | Bid, sell, manage players, edit wishlist |
-| **admin** | Writer + invite emails + reset auction |
+| **admin** | Writer + invite users + reset auction |
 
-Bootstrap admin (first run) is in `data/access_bootstrap.json`  
-Default: `viswesh@ask.local` / `AskCaptain1` — change after login.
+**First admin** (from `data/access_bootstrap.json`):
 
-Add friends from **Access**: enter their email → choose viewer/writer → share the temp password.
+- Email: `viswesh@ask.local`  
+- Password: `AskCaptain1`  
 
-## Share with friends (anywhere, always on)
+Change this password after first login.
 
-**Best practice:** host in the cloud (Render or Fly.io) so the site stays up even when your Mac is off.
+**Add friends:** open `/access` → enter their email → choose viewer or writer → share the temp password shown on screen.
 
-See **[PUBLIC_HOSTING.md](PUBLIC_HOSTING.md)** for step-by-step public deploy.
+---
 
-Quick local (same Wi‑Fi only):
+## Deploy publicly (Fly.io — recommended free path)
 
-1. `./service.sh start`  
-2. Share LAN URL  
-3. Grant emails on `/access`
+Keeps the site online even when your Mac is off.
 
-Auction reset preserves user accounts.
+```bash
+# Install flyctl: https://fly.io/docs/hands-on/install-flyctl/
+fly auth login
+cd Cricket-Live-Action-App
+fly launch --config fly.toml --no-deploy
+fly volumes create auction_data --size 1 --region sin
+fly secrets set AUCTION_SECRET="$(openssl rand -hex 32)" FORCE_HTTPS=1
+fly deploy
+fly apps open
+```
+
+Then share `https://YOUR-APP.fly.dev/login` and grant emails on `/access`.
+
+More hosting options (Render, tunnels): see [PUBLIC_HOSTING.md](PUBLIC_HOSTING.md).
+
+---
+
+## Project layout
+
+```
+app.py                 Flask API + auction logic
+auth_util.py           Email login / roles
+seed_players.py        PDF player seed data
+serve.py               Waitress production server
+service.sh             Background start/stop
+templates/             Auction, ASK desk, login, access
+static/                CSS + JS
+data/access_bootstrap.json
+Dockerfile / fly.toml / render.yaml
+```
+
+Runtime DB and secrets live under `data/` locally (gitignored) or `$DATA_DIR` in the cloud.
+
+---
+
+## Environment variables
+
+| Variable | Purpose |
+|----------|---------|
+| `PORT` | HTTP port (default `5050`) |
+| `DATA_DIR` | Persistent data folder (cloud volume) |
+| `AUCTION_SECRET` | Flask session secret |
+| `FORCE_HTTPS` | Secure cookies behind HTTPS (`1`) |
+| `BOOTSTRAP_PATH` | Path to admin bootstrap JSON |
+
+---
+
+## Security notes
+
+- Do not commit PATs, `.env`, or `data/secret.key`  
+- Revoke any token pasted in chat  
+- Change the bootstrap admin password after first login  
+- Auction **Reset** clears auction data only — user accounts are kept  
